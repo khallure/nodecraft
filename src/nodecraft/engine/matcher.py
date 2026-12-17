@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from nodecraft.engine.camera_detect import detect_flat_log_frame
 from nodecraft.engine.drx_engine import COLOR_SLICE_ORDER
 from nodecraft.engine.palette import (
     ColorPalette,
@@ -790,6 +791,11 @@ def match_reference_to_grade(
     ref_palette = extract_palette(reference_image, num_colors=8, sort_by="luminance", source_label=reference_label)
 
     lines: list[str] = []
+    if cm.input_profile == "rec709" and detect_flat_log_frame(src_stats):
+        lines.append(
+            "WARNING: Source frame appears to be flat LOG footage. "
+            "Select your Camera Input CST on the Grade tab and re-grab the source frame."
+        )
     if ref_stats.is_monochrome:
         lines.append("Monochrome reference detected — enabled native BW (RGB Mixer) node.")
     else:

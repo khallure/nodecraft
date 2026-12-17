@@ -18,8 +18,12 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
+from nodecraft.engine.camera_detect import (
+    CameraDetectionResult,
+    detect_camera_profile_from_clip_properties,
+)
 from nodecraft.engine.drx_engine import (
     MANAGED_LABELS,
     NodeSpec,
@@ -27,7 +31,9 @@ from nodecraft.engine.drx_engine import (
     reset_nodecraft_nodes,
 )
 from nodecraft.engine.planner import build_base_spec, plan_node_specs, state_from_drx
-from nodecraft.engine.state import BaseState, GradeState
+from nodecraft.engine.state import BaseState, ColorManagementState, GradeState
+
+CST_LABELS: frozenset[str] = frozenset({"CST IN", "CST OUT"})
 
 
 class ResolveBridgeError(RuntimeError):
@@ -474,13 +480,15 @@ class ResolveBridge:
         bypass: bool,
         *,
         restore_enabled_map: dict[str, bool] | None = None,
+        exclude_labels: Iterable[str] = (),
     ) -> tuple[ClipSnapshot, list[str]]:
         """Instantly toggle bypass across ONLY Nodecraft-managed nodes via `SetNodeEnabled`.
 
-        Manual user nodes are strictly never touched.
+        Manual user nodes (and any labels listed in `exclude_labels`) are never touched.
         """
+        excluded = frozenset(exclude_labels)
         snapshot = self.inspect_clip()
-        managed = [n for n in snapshot.nodes if n.is_managed]
+        managed = [n for n in snapshot.nodes if n.is_managed and n.label not in excluded]
         if not managed:
             return snapshot, []
 
@@ -496,6 +504,27 @@ class ResolveBridge:
                 )
             affected.append(node.label)
         return snapshot, affected
+
+    def detect_active_clip_camera(self) -> CameraDetectionResult:
+        """Inspect active clip MediaPool properties and source file metadata for LOG."""
+        try:
+            _proj, _tl, item, _graph = self.get_active_handles()
+        except ResolveBridgeError:
+            return CameraDetectionResult()
+
+        if not hasattr(item, "GetMediaPoolItem"):
+            return CameraDetectionResult()
+        try:
+            mpi = item.GetMediaPoolItem()
+            if mpi is None or not hasattr(mpi, "GetClipProperty"):
+                return CameraDetectionResult()
+            props = mpi.GetClipProperty()
+        except Exception:
+            return CameraDetectionResult()
+
+        return detect_camera_profile_from_clip_properties(
+            props if isinstance(props, dict) else None
+        )
 
     def capture_before_after_frames(
         self,
@@ -530,18 +559,75 @@ class ResolveBridge:
         bypass_existing_nodecraft: bool = True,
         restore_enabled_map: dict[str, bool] | None = None,
         settle_s: float = 0.18,
+        preserve_cst: bool = True,
+        required_cm: ColorManagementState | None = None,
     ) -> tuple[ClipSnapshot, Any]:
         """Capture the active clip frame for Reference Matching.
 
-        When `bypass_existing_nodecraft=True` and Nodecraft nodes already exist,
-        captures the pre-Nodecraft frame (keeping manual user nodes active) so
-        re-matching a new reference still never compounds on top of a prior match.
+        When `preserve_cst=True` (default), keeps `CST IN` and `CST OUT` active
+        (and inserts them cleanly if `required_cm` requires LOG CST conversion)
+        so matching compares Display-Referred Rec.709 frames rather than flat LOG.
         """
         snapshot = self.inspect_clip()
-        if not bypass_existing_nodecraft or not snapshot.managed_labels:
-            return self.capture_current_frame_image()
+        if not preserve_cst:
+            if not bypass_existing_nodecraft or not snapshot.managed_labels:
+                return self.capture_current_frame_image()
 
-        self.set_nodecraft_bypass(True)
+            self.set_nodecraft_bypass(True)
+            try:
+                if settle_s > 0:
+                    time.sleep(settle_s)
+                _snap2, src_img = self.capture_current_frame_image()
+            finally:
+                self.set_nodecraft_bypass(False, restore_enabled_map=restore_enabled_map)
+            return snapshot, src_img
+
+        cst_changed = False
+        if required_cm is not None and required_cm.needs_cst_in():
+            cm = required_cm.clamped()
+            idx_map = snapshot.label_index_map
+            missing_in = "CST IN" not in idx_map
+            missing_out = cm.output_cst_enabled and ("CST OUT" not in idx_map)
+            if missing_in or missing_out:
+                cst_specs = [
+                    sp
+                    for sp in plan_node_specs(
+                        GradeState(color_management=cm),
+                        include_neutral_backbone=False,
+                    )
+                    if sp.label in CST_LABELS
+                ]
+                if cst_specs:
+                    snapshot = self.apply_specs(cst_specs, keep_missing_managed=True)
+                    cst_changed = True
+
+        idx_map = snapshot.label_index_map
+        _proj, _tl, _item, graph = self.get_active_handles()
+        if "CST IN" in idx_map and (required_cm is None or required_cm.needs_cst_in()):
+            if not graph.SetNodeEnabled(idx_map["CST IN"], True):
+                raise ResolveOperationError("SetNodeEnabled failed for 'CST IN'.")
+            cst_changed = True
+        if "CST OUT" in idx_map and (required_cm is None or required_cm.output_cst_enabled):
+            if not graph.SetNodeEnabled(idx_map["CST OUT"], True):
+                raise ResolveOperationError("SetNodeEnabled failed for 'CST OUT'.")
+            cst_changed = True
+
+        if not bypass_existing_nodecraft:
+            if cst_changed and settle_s > 0:
+                time.sleep(settle_s)
+            _snap2, src_img = self.capture_current_frame_image()
+            return snapshot, src_img
+
+        _snap_pre, affected = self.set_nodecraft_bypass(
+            True,
+            exclude_labels=CST_LABELS,
+        )
+        if not affected:
+            if cst_changed and settle_s > 0:
+                time.sleep(settle_s)
+            _snap2, src_img = self.capture_current_frame_image()
+            return snapshot, src_img
+
         try:
             if settle_s > 0:
                 time.sleep(settle_s)

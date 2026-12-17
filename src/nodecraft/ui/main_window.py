@@ -9,6 +9,7 @@ from PIL import Image
 from PySide6 import QtCore, QtWidgets
 
 from nodecraft import __version__
+from nodecraft.engine.camera_detect import CameraDetectionResult
 from nodecraft.engine.color_picker import ColorPickResult
 from nodecraft.engine.drx_engine import (
     ASPECT_RATIO_PRESETS,
@@ -64,6 +65,7 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self._syncing_ui = False
         self._bypass_active = False
         self._active_builtin_look_id: str | None = None
+        self._last_match_camera_note = ""
 
         self.setWindowTitle("Nodecraft — Native Node Grading")
         self.setMinimumWidth(372)
@@ -239,9 +241,7 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             get_color_mgmt_cb=lambda: self.state.color_management.clamped(),
         )
         self.match_panel.apply_match_requested.connect(self._on_apply_matched_state)
-        self.match_panel.status_message.connect(
-            lambda msg, is_err: self._set_status(msg, error=is_err)
-        )
+        self.match_panel.status_message.connect(self._on_match_panel_status)
         self.tab_stack.addWidget(self.match_panel)
 
         root.addWidget(self.tab_stack, 1)
@@ -1092,6 +1092,33 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self.move(pos)
         self.show()
 
+    def _auto_detect_camera_if_unconfigured(
+        self,
+        snap: ClipSnapshot,
+    ) -> CameraDetectionResult:
+        """Auto-select Camera Input CST + Output CST when an unconfigured LOG clip is detected."""
+        if (
+            self.state.color_management.input_profile != "rec709"
+            or "CST IN" in snap.label_index_map
+        ):
+            return CameraDetectionResult()
+
+        detected = self.bridge.detect_active_clip_camera()
+        if not detected.is_log or not detected.profile_id:
+            return CameraDetectionResult()
+
+        self.state.color_management.input_profile = detected.profile_id
+        self.state.color_management.output_cst_enabled = True
+        self._syncing_ui = True
+        try:
+            in_idx = self.input_combo.findData(detected.profile_id)
+            if in_idx >= 0:
+                self.input_combo.setCurrentIndex(in_idx)
+            self.cst_out_check.setChecked(True)
+        finally:
+            self._syncing_ui = False
+        return detected
+
     def refresh_clip(self, *, hydrate_from_drx: bool = False) -> None:
         try:
             if hydrate_from_drx:
@@ -1105,10 +1132,21 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             else:
                 snap = self.bridge.inspect_clip()
                 self._apply_snapshot_to_ui(snap)
-                noun = "node" if len(snap.nodes) == 1 else "nodes"
-                self._set_status(
-                    f"Connected to {snap.project_name} — {len(snap.nodes)} native {noun}."
+                detected = (
+                    self._auto_detect_camera_if_unconfigured(snap)
+                    if not snap.managed_labels
+                    else CameraDetectionResult()
                 )
+                noun = "node" if len(snap.nodes) == 1 else "nodes"
+                if detected.is_log:
+                    self._set_status(
+                        f"Connected to {snap.project_name} ({len(snap.nodes)} native {noun}) — "
+                        f"auto-detected {detected.camera_label}."
+                    )
+                else:
+                    self._set_status(
+                        f"Connected to {snap.project_name} — {len(snap.nodes)} native {noun}."
+                    )
         except GalleryClosedError as exc:
             self._set_status(str(exc), error=True)
         except Exception as exc:
@@ -1632,12 +1670,37 @@ class NodecraftMainWindow(QtWidgets.QWidget):
     # Match & Tools Bridge Callbacks
     # ------------------------------------------------------------------
 
+    def _on_match_panel_status(self, msg: str, is_err: bool) -> None:
+        if (
+            not is_err
+            and self._last_match_camera_note
+            and msg.startswith("Captured source clip frame")
+        ):
+            note = self._last_match_camera_note
+            self._last_match_camera_note = ""
+            self._set_status(f"{msg} — {note}", error=False)
+            return
+        self._set_status(msg, error=is_err)
+
     def _grab_source_frame_for_match(self) -> tuple[Image.Image, str]:
+        pre_snap = self.bridge.inspect_clip()
+        detected = self._auto_detect_camera_if_unconfigured(pre_snap)
         snap, img = self.bridge.capture_source_frame_for_matching(
             bypass_existing_nodecraft=True,
+            preserve_cst=True,
+            required_cm=self.state.color_management,
             restore_enabled_map=self.state.managed_enabled_map(),
         )
         self._apply_snapshot_to_ui(snap)
+        if detected.is_log:
+            self._last_match_camera_note = (
+                f"Auto-detected {detected.camera_label} (CST IN & CST OUT active)"
+            )
+            self._set_status(
+                f"Auto-detected {detected.camera_label} — keeping CST IN & CST OUT active for matching."
+            )
+        else:
+            self._last_match_camera_note = ""
         return img, snap.clip_name
 
     def _grab_live_frame_for_palette(self) -> tuple[Image.Image, str]:

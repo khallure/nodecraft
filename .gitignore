@@ -31,5 +31,6 @@ desktop.ini
 
 # Lab captures, temporary exports, and logs
 lab/exports/
+GRADING TEST/
 *.tmp
 *.log

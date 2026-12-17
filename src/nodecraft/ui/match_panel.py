@@ -399,7 +399,9 @@ class MatchToolsPanel(QtWidgets.QWidget):
         pick_row = QtWidgets.QHBoxLayout()
         pick_row.setSpacing(6)
         self.grab_src_btn = QtWidgets.QPushButton("Grab Clip Frame")
-        self.grab_src_btn.setToolTip("Capture current Resolve clip frame (with Nodecraft bypassed)")
+        self.grab_src_btn.setToolTip(
+            "Capture current Resolve clip frame (keeps CST IN & CST OUT active, bypasses creative nodes)"
+        )
         self.grab_src_btn.clicked.connect(self.grab_source_frame)
 
         self.load_ref_btn = QtWidgets.QPushButton("Load Reference...")
