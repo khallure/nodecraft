@@ -40,6 +40,8 @@ from nodecraft.engine.state import (
     GradeState,
     GrainState,
     HalationState,
+    LookState,
+    RatioState,
     SkinState,
     ToneState,
     VignetteState,
@@ -418,8 +420,14 @@ def blend_grade_state(
         bh = _lerp(0.0, b.hue, t)
         bs = _lerp(1.0, b.sat, t)
         bd = _lerp(0.0, b.density, t)
-        band_state = ColorSliceBandState(hue=bh, sat=bs, density=bd).clamped()
-        if abs(band_state.hue) >= 0.008 or abs(band_state.sat - 1.0) >= 0.02 or abs(band_state.density) >= 0.015:
+        bc = b.center
+        band_state = ColorSliceBandState(hue=bh, sat=bs, density=bd, center=bc).clamped()
+        if (
+            abs(band_state.hue) >= 0.008
+            or abs(band_state.sat - 1.0) >= 0.02
+            or abs(band_state.density) >= 0.015
+            or abs(band_state.center) >= 0.01
+        ):
             any_slice = True
         cs_bands[name] = band_state
     color_slice = ColorSliceState(
@@ -438,6 +446,21 @@ def blend_grade_state(
 
     bw = BwState(enabled=bool(fs.bw.enabled and t >= 0.25))
 
+    look = LookState(
+        enabled=bool(fs.look.enabled and t >= 0.15),
+        core_look=fs.look.core_look,
+        look_blend=_lerp(0.0, fs.look.look_blend, t),
+        bleach_bypass=_lerp(0.0, fs.look.bleach_bypass, t),
+        faded_blacks=_lerp(0.0, fs.look.faded_blacks, t),
+        highlight_rolloff=_lerp(0.0, fs.look.highlight_rolloff, t),
+        subtractive_sat=_lerp(1.0, fs.look.subtractive_sat, t),
+        split_amount=_lerp(0.0, fs.look.split_amount, t),
+        split_angle=fs.look.split_angle,
+        split_pivot=fs.look.split_pivot,
+        gate_weave=_lerp(0.0, fs.look.gate_weave, t),
+        flicker=_lerp(0.0, fs.look.flicker, t),
+    )
+
     hal = HalationState(
         enabled=bool(fs.film.halation.enabled and t >= 0.20),
         strength=_lerp(0.0, fs.film.halation.strength, t),
@@ -453,6 +476,7 @@ def blend_grade_state(
     )
     grain = GrainState(
         enabled=bool(fs.film.grain.enabled and t >= 0.20),
+        stock_preset=fs.film.grain.stock_preset,
         strength=_lerp(0.0, fs.film.grain.strength, t),
         size=fs.film.grain.size,
         texture=fs.film.grain.texture,
@@ -463,6 +487,11 @@ def blend_grade_state(
         softness=fs.film.vignette.softness,
         opacity=_lerp(0.0, fs.film.vignette.opacity, t),
     )
+    ratio = RatioState(
+        enabled=bool(fs.ratio.enabled and t >= 0.25),
+        aspect=fs.ratio.aspect,
+        edge_softness=fs.ratio.edge_softness,
+    )
 
     return GradeState(
         color_management=cm,
@@ -471,7 +500,9 @@ def blend_grade_state(
         color_slice=color_slice,
         skin=skin,
         bw=bw,
+        look=look,
         film=FilmFxState(halation=hal, glow=glow, grain=grain, vignette=vig),
+        ratio=ratio,
     ).clamped()
 
 

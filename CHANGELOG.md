@@ -4,6 +4,16 @@ All notable changes to **Nodecraft** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-17
+
+### Added
+- **Built-In Curated Cinematic Looks (8 Native Node Recipes):** Added `src/nodecraft/engine/looks.py` with 8 original editable looks (*Clean Cinema*, *Amber Coast*, *Tungsten Noir*, *Bleach Print*, *Faded Matte*, *Soft Portrait*, *Nordic Cool*, *Silver Mono*) plus a live **Look Intensity (`0–100%`)** blender that strictly preserves the clip's Camera `CST IN` / `CST OUT` and `RATIO` framing.
+- **Interactive Eyedropper Color Shifter & ColorSlice `Center`:** Added `src/nodecraft/engine/color_picker.py` and inline `ColorShifterWidget` (`Pick` toggle inside `COLOR SLICE`) to grab a live Resolve frame, sample any pixel via noise-resistant 5x5 median OkLCh math, auto-select the matching Resolve 7-Band ColorSlice band, and write the verified ColorSlice **`Center`** parameter (`param 2248148487`, packed `<7f`) directly to the native `COLOR` node.
+- **Native `LOOK` Film Character Module (`Film Look Creator 1.4`):** Wired the reserved `LOOK` slot in `MANAGED_ORDER` (between `BW` and `HALATION`) with verified ResolveFX controls for Print Core profiles, Print Blend, **Bleach Bypass**, **Faded Blacks**, **Highlight Roll-Off**, Subtractive Saturation, **Split Tone** (amount/angle), **Analog Gate Weave**, and **Analog Flicker**.
+- **Native Film Grain Stock Presets (`Film Grain 3.2`):** Added 10 verified native Resolve film stock presets (`8mm 50D/250D/500T`, `16mm 50D/250D/500T/Reversal`, `35mm 200T/400T/Reversal B&W`) alongside `Custom Sliders`.
+- **Native `RATIO` Aspect Matte (`Transform 1.4`):** Wired the reserved `RATIO` slot (post-`VIGNETTE`) with one-click letterbox/pillarbox framing presets (`2.39:1 Scope`, `2.00:1 Univisium`, `1.85:1 Theatrical`, `1.66:1 European`, `4:3 Classic`, `1:1 Square`, `9:16 Vertical`) and `Edge Softness`, safely toggleable per clip without changing Timeline Project Settings.
+- **Unit & Live QA Coverage:** Added `tests/test_v12_film_looks_shifter.py` (7 test suites covering `Center` round-trips, `LOOK`/`GRAIN`/`RATIO` hydration, v1.0/v1.1 JSON preset backward compatibility, all 8 built-in looks, OkLCh eyedropper mapping, and PySide6 UI controls).
+
 ## [1.1.0] - 2026-12-17
 
 ### Added

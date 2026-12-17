@@ -9,7 +9,14 @@ from PIL import Image
 from PySide6 import QtCore, QtWidgets
 
 from nodecraft import __version__
-from nodecraft.engine.drx_engine import COLOR_SLICE_ORDER
+from nodecraft.engine.color_picker import ColorPickResult
+from nodecraft.engine.drx_engine import (
+    ASPECT_RATIO_PRESETS,
+    COLOR_SLICE_ORDER,
+    FILM_GRAIN_STOCK_PRESETS,
+    FILM_LOOK_CORE_PRESETS,
+)
+from nodecraft.engine.looks import BUILTIN_LOOKS, apply_builtin_look, get_builtin_look
 from nodecraft.engine.presets import (
     CAMERA_PROFILES,
     OUTPUT_PROFILES,
@@ -25,6 +32,7 @@ from nodecraft.engine.state import (
     ColorSliceBandState,
     GradeState,
 )
+from nodecraft.ui.color_shifter_widget import ColorShifterWidget
 from nodecraft.ui.match_panel import MatchToolsPanel
 from nodecraft.ui.theme import NODECRAFT_QSS, SLICE_ACCENT_COLORS
 from nodecraft.ui.widgets import (
@@ -55,6 +63,7 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self._existing_managed: set[str] = set()
         self._syncing_ui = False
         self._bypass_active = False
+        self._active_builtin_look_id: str | None = None
 
         self.setWindowTitle("Nodecraft — Native Node Grading")
         self.setMinimumWidth(372)
@@ -211,6 +220,7 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self.sections_lay.setSpacing(8)
 
         self._build_color_mgmt_section()
+        self._build_builtin_looks_section()
         self._build_base_section()
         self._build_tone_section()
         self._build_color_slice_section()
@@ -273,6 +283,48 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         out_row.addWidget(self.cst_out_check)
         out_row.addWidget(self.output_combo, 1)
         lay.addLayout(out_row)
+
+        self.sections_lay.addWidget(sec)
+
+    def _build_builtin_looks_section(self) -> None:
+        sec = CollapsibleSection("BUILT-IN LOOKS (NATIVE NODES)", expanded=True)
+        lay = sec.body_layout
+
+        pick_row = QtWidgets.QHBoxLayout()
+        pick_row.setSpacing(6)
+        self.look_combo = ChevronComboBox()
+        for lk in BUILTIN_LOOKS:
+            self.look_combo.addItem(f"{lk.name}  ({lk.category})", lk.id)
+        self.look_combo.currentIndexChanged.connect(self._on_look_combo_changed)
+
+        self.apply_look_btn = QtWidgets.QPushButton("Apply Look")
+        self.apply_look_btn.setObjectName("PrimaryBtn")
+        self.apply_look_btn.setToolTip(
+            "Build this curated look using 100% native Resolve nodes while keeping your Camera CST"
+        )
+        self.apply_look_btn.clicked.connect(self._on_apply_builtin_look)
+
+        pick_row.addWidget(self.look_combo, 1)
+        pick_row.addWidget(self.apply_look_btn)
+        lay.addLayout(pick_row)
+
+        self.look_desc_label = QtWidgets.QLabel(BUILTIN_LOOKS[0].description)
+        self.look_desc_label.setObjectName("Muted")
+        self.look_desc_label.setWordWrap(True)
+        self.look_desc_label.setStyleSheet("font-size: 10px; color: #9c9ca8;")
+        lay.addWidget(self.look_desc_label)
+
+        self.look_intensity_slider = ParameterSlider(
+            "Look Intensity",
+            minimum=0.0,
+            maximum=1.0,
+            default=1.0,
+            scale=100,
+            fmt=lambda v: f"{int(round(v * 100))}%",
+        )
+        self.look_intensity_slider.value_changed.connect(self._on_look_intensity_changed)
+        self.look_intensity_slider.committed.connect(lambda _v: self._flush_drx_now())
+        lay.addWidget(self.look_intensity_slider)
 
         self.sections_lay.addWidget(sec)
 
@@ -385,15 +437,42 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self.sections_lay.addWidget(sec)
 
     def _build_color_slice_section(self) -> None:
+        hdr_tools = QtWidgets.QWidget()
+        hdr_tools_lay = QtWidgets.QHBoxLayout(hdr_tools)
+        hdr_tools_lay.setContentsMargins(0, 0, 0, 0)
+        hdr_tools_lay.setSpacing(6)
+
+        self.pick_color_btn = QtWidgets.QPushButton("Pick")
+        self.pick_color_btn.setObjectName("PinBtn")
+        self.pick_color_btn.setCheckable(True)
+        self.pick_color_btn.setToolTip(
+            "Open interactive Eyedropper Color Shifter to click any color on the clip frame"
+        )
+        self.pick_color_btn.toggled.connect(self._on_pick_color_toggled)
+
         self.color_enable_check = QtWidgets.QCheckBox("Enable")
         self.color_enable_check.toggled.connect(self._on_color_slice_toggled)
+
+        hdr_tools_lay.addWidget(self.pick_color_btn)
+        hdr_tools_lay.addWidget(self.color_enable_check)
 
         sec = CollapsibleSection(
             "COLOR SLICE (7-BAND)",
             expanded=True,
-            header_right=self.color_enable_check,
+            header_right=hdr_tools,
         )
         lay = sec.body_layout
+
+        # Expandable Eyedropper Color Shifter (collapsed until user clicks Pick)
+        self.color_shifter = ColorShifterWidget(
+            grab_frame_cb=self._grab_live_frame_for_palette,
+        )
+        self.color_shifter.color_picked.connect(self._on_eyedropper_color_picked)
+        self.color_shifter.status_message.connect(
+            lambda msg, is_err: self._set_status(msg, error=is_err)
+        )
+        self.color_shifter.setVisible(False)
+        lay.addWidget(self.color_shifter)
 
         # 7-Band pill selector
         pill_row = QtWidgets.QHBoxLayout()
@@ -417,6 +496,18 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             pill_row.addWidget(btn, 1)
         self.slice_buttons[self._active_slice].setChecked(True)
         lay.addLayout(pill_row)
+
+        self.slice_center_slider = ParameterSlider(
+            "Red Center",
+            minimum=-0.5,
+            maximum=0.5,
+            default=0.0,
+            scale=200,
+            fmt=lambda v: f"{v:+.3f}" if abs(v) > 1e-4 else "0.000",
+        )
+        self.slice_center_slider.value_changed.connect(self._on_slice_center_changed)
+        self.slice_center_slider.committed.connect(lambda _v: self._flush_drx_now())
+        lay.addWidget(self.slice_center_slider)
 
         self.slice_hue_slider = ParameterSlider(
             "Red Hue",
@@ -520,6 +611,74 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         bw_lay.addWidget(bw_tag)
         lay.addWidget(bw_box)
 
+        # LOOK (Film Look Creator: Bleach Bypass, Faded Blacks, Highlight Roll-Off, Analog Motion)
+        look_box, self.look_fx_check, look_body = self._make_fx_submodule(
+            "Film Character (LOOK Node)",
+            "Pre-CST",
+            self._on_look_fx_toggled,
+        )
+        core_row = QtWidgets.QHBoxLayout()
+        core_lbl = QtWidgets.QLabel("Print Core")
+        core_lbl.setObjectName("ParamLabel")
+        self.look_core_combo = ChevronComboBox()
+        for cid, clabel, _cenum in FILM_LOOK_CORE_PRESETS:
+            self.look_core_combo.addItem(clabel, cid)
+        self.look_core_combo.currentIndexChanged.connect(self._on_look_core_changed)
+        core_row.addWidget(core_lbl)
+        core_row.addWidget(self.look_core_combo, 1)
+        look_body.addLayout(core_row)
+
+        self.look_blend_slider = self._make_fx_slider(
+            "Print Blend", 0.0, 1.0, 0.0, 100, self._on_look_fx_param
+        )
+        self.look_bleach_slider = self._make_fx_slider(
+            "Bleach Bypass", 0.0, 1.0, 0.0, 100, self._on_look_fx_param
+        )
+        self.look_fade_slider = self._make_fx_slider(
+            "Faded Blacks", 0.0, 1.0, 0.0, 100, self._on_look_fx_param
+        )
+        self.look_rolloff_slider = self._make_fx_slider(
+            "Highlight Roll-Off", 0.0, 1.0, 0.0, 100, self._on_look_fx_param
+        )
+        self.look_subsat_slider = self._make_fx_slider(
+            "Subtractive Sat", 0.0, 2.0, 1.0, 100, self._on_look_fx_param
+        )
+        self.look_split_amt_slider = self._make_fx_slider(
+            "Split Tone", 0.0, 1.0, 0.0, 100, self._on_look_fx_param
+        )
+        self.look_split_angle_slider = ParameterSlider(
+            "Split Hue (°)",
+            minimum=0.0,
+            maximum=360.0,
+            default=20.0,
+            scale=1,
+            fmt=lambda v: f"{int(round(v))}°",
+        )
+        self.look_split_angle_slider.value_changed.connect(lambda _v: self._on_look_fx_param())
+        self.look_split_angle_slider.committed.connect(lambda _v: self._flush_drx_now())
+        self.look_weave_slider = self._make_fx_slider(
+            "Gate Weave", 0.0, 1.0, 0.0, 100, self._on_look_fx_param
+        )
+        self.look_flicker_slider = self._make_fx_slider(
+            "Flicker", 0.0, 1.0, 0.0, 100, self._on_look_fx_param
+        )
+        for s in (
+            self.look_blend_slider,
+            self.look_bleach_slider,
+            self.look_fade_slider,
+            self.look_rolloff_slider,
+            self.look_subsat_slider,
+            self.look_split_amt_slider,
+            self.look_split_angle_slider,
+            self.look_weave_slider,
+            self.look_flicker_slider,
+        ):
+            look_body.addWidget(s)
+        self.look_blend_slider.set_controls_enabled(False)
+        self._look_body_widget = look_body.parentWidget()
+        self._look_body_widget.setVisible(False)
+        lay.addWidget(look_box)
+
         # HALATION sub-module
         hal_box, self.hal_check, hal_body = self._make_fx_submodule(
             "Halation",
@@ -565,12 +724,23 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self._glow_body_widget.setVisible(False)
         lay.addWidget(glow_box)
 
-        # GRAIN sub-module
+        # GRAIN sub-module (with native Film Grain 3.2 stock presets)
         grain_box, self.grain_check, grain_body = self._make_fx_submodule(
             "Film Grain",
             "Post-CST",
             self._on_grain_toggled,
         )
+        stock_row = QtWidgets.QHBoxLayout()
+        stock_lbl = QtWidgets.QLabel("Film Stock")
+        stock_lbl.setObjectName("ParamLabel")
+        self.grain_stock_combo = ChevronComboBox()
+        for gid, glabel, _genum in FILM_GRAIN_STOCK_PRESETS:
+            self.grain_stock_combo.addItem(glabel, gid)
+        self.grain_stock_combo.currentIndexChanged.connect(self._on_grain_stock_changed)
+        stock_row.addWidget(stock_lbl)
+        stock_row.addWidget(self.grain_stock_combo, 1)
+        grain_body.addLayout(stock_row)
+
         self.grain_strength = self._make_fx_slider(
             "Strength", 0.0, 1.0, 0.15, 100, self._on_grain_param
         )
@@ -606,6 +776,31 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self._vig_body_widget = vig_body.parentWidget()
         self._vig_body_widget.setVisible(False)
         lay.addWidget(vig_box)
+
+        # RATIO sub-module (native Transform aspect matte)
+        ratio_box, self.ratio_check, ratio_body = self._make_fx_submodule(
+            "Aspect Matte (RATIO Node)",
+            "Post-CST",
+            self._on_ratio_toggled,
+        )
+        rat_row = QtWidgets.QHBoxLayout()
+        rat_lbl = QtWidgets.QLabel("Framing")
+        rat_lbl.setObjectName("ParamLabel")
+        self.ratio_combo = ChevronComboBox()
+        for aid, alabel, _aval in ASPECT_RATIO_PRESETS:
+            self.ratio_combo.addItem(alabel, aid)
+        self.ratio_combo.currentIndexChanged.connect(self._on_ratio_aspect_changed)
+        rat_row.addWidget(rat_lbl)
+        rat_row.addWidget(self.ratio_combo, 1)
+        ratio_body.addLayout(rat_row)
+
+        self.ratio_softness = self._make_fx_slider(
+            "Edge Softness", 0.0, 1.0, 0.0, 100, self._on_ratio_param
+        )
+        ratio_body.addWidget(self.ratio_softness)
+        self._ratio_body_widget = ratio_body.parentWidget()
+        self._ratio_body_widget.setVisible(False)
+        lay.addWidget(ratio_box)
 
         self.sections_lay.addWidget(sec)
 
@@ -756,6 +951,22 @@ class NodecraftMainWindow(QtWidgets.QWidget):
 
             self.bw_check.setChecked(s.bw.enabled)
 
+            self.look_fx_check.setChecked(s.look.enabled)
+            self._look_body_widget.setVisible(s.look.enabled)
+            core_idx = self.look_core_combo.findData(s.look.core_look)
+            if core_idx >= 0:
+                self.look_core_combo.setCurrentIndex(core_idx)
+            self.look_blend_slider.set_controls_enabled(s.look.core_look != "clean")
+            self.look_blend_slider.set_value_silently(s.look.look_blend)
+            self.look_bleach_slider.set_value_silently(s.look.bleach_bypass)
+            self.look_fade_slider.set_value_silently(s.look.faded_blacks)
+            self.look_rolloff_slider.set_value_silently(s.look.highlight_rolloff)
+            self.look_subsat_slider.set_value_silently(s.look.subtractive_sat)
+            self.look_split_amt_slider.set_value_silently(s.look.split_amount)
+            self.look_split_angle_slider.set_value_silently(s.look.split_angle)
+            self.look_weave_slider.set_value_silently(s.look.gate_weave)
+            self.look_flicker_slider.set_value_silently(s.look.flicker)
+
             self.hal_check.setChecked(s.film.halation.enabled)
             self._hal_body_widget.setVisible(s.film.halation.enabled)
             self.hal_strength.set_value_silently(s.film.halation.strength)
@@ -771,6 +982,11 @@ class NodecraftMainWindow(QtWidgets.QWidget):
 
             self.grain_check.setChecked(s.film.grain.enabled)
             self._grain_body_widget.setVisible(s.film.grain.enabled)
+            gs_idx = self.grain_stock_combo.findData(s.film.grain.stock_preset)
+            if gs_idx >= 0:
+                self.grain_stock_combo.setCurrentIndex(gs_idx)
+            is_custom_grain = s.film.grain.stock_preset == "custom"
+            self._update_grain_custom_sliders_enabled(is_custom_grain)
             self.grain_strength.set_value_silently(s.film.grain.strength)
             self.grain_size.set_value_silently(s.film.grain.size)
             self.grain_texture.set_value_silently(s.film.grain.texture)
@@ -780,15 +996,24 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             self.vig_size.set_value_silently(s.film.vignette.size)
             self.vig_softness.set_value_silently(s.film.vignette.softness)
             self.vig_opacity.set_value_silently(s.film.vignette.opacity)
+
+            self.ratio_check.setChecked(s.ratio.enabled)
+            self._ratio_body_widget.setVisible(s.ratio.enabled)
+            rat_idx = self.ratio_combo.findData(s.ratio.aspect)
+            if rat_idx >= 0:
+                self.ratio_combo.setCurrentIndex(rat_idx)
+            self.ratio_softness.set_value_silently(s.ratio.edge_softness)
         finally:
             self._syncing_ui = False
 
     def _load_active_slice_into_sliders(self) -> None:
         name = self._active_slice
         band: ColorSliceBandState = self.state.color_slice.band(name)
+        self.slice_center_slider.title_label.setText(f"{name} Center")
         self.slice_hue_slider.title_label.setText(f"{name} Hue")
         self.slice_sat_slider.title_label.setText(f"{name} Saturation")
         self.slice_den_slider.title_label.setText(f"{name} Density")
+        self.slice_center_slider.set_value_silently(band.center)
         self.slice_hue_slider.set_value_silently(band.hue)
         self.slice_sat_slider.set_value_silently(band.sat)
         self.slice_den_slider.set_value_silently(band.density)
@@ -801,9 +1026,14 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             btn.setText(f"{short}•" if edited else short)
 
     def _update_slice_controls_enabled(self, enabled: bool) -> None:
+        self.slice_center_slider.set_controls_enabled(enabled)
         self.slice_hue_slider.set_controls_enabled(enabled)
         self.slice_sat_slider.set_controls_enabled(enabled)
         self.slice_den_slider.set_controls_enabled(enabled)
+
+    def _update_grain_custom_sliders_enabled(self, enabled: bool) -> None:
+        for s in (self.grain_strength, self.grain_size, self.grain_texture):
+            s.set_controls_enabled(enabled)
 
     # ------------------------------------------------------------------
     # Resolve Sync Actions
@@ -913,13 +1143,24 @@ class NodecraftMainWindow(QtWidgets.QWidget):
 
     def _disabled_managed_to_preserve(self) -> set[str]:
         """Keep already-created toggleable nodes in graph when bypassed for instant toggling."""
-        toggleable = {"COLOR", "SKIN", "BW", "HALATION", "GLOW", "GRAIN", "VIGNETTE"}
+        toggleable = {
+            "COLOR",
+            "SKIN",
+            "BW",
+            "LOOK",
+            "HALATION",
+            "GLOW",
+            "GRAIN",
+            "VIGNETTE",
+            "RATIO",
+        }
         return self._existing_managed & toggleable
 
     def reset_nodecraft(self) -> None:
         if self._drx_timer.isActive():
             self._drx_timer.stop()
         try:
+            self._active_builtin_look_id = None
             self._set_bypass_ui_silently(False)
             snap = self.bridge.reset_nodecraft()
             self._apply_snapshot_to_ui(snap)
@@ -1023,6 +1264,90 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self.state.tone.shadows = val
         self._schedule_drx_sync()
 
+    def _on_look_combo_changed(self, _index: int) -> None:
+        look_id = str(self.look_combo.currentData() or "")
+        if not look_id:
+            return
+        try:
+            lk = get_builtin_look(look_id)
+            self.look_desc_label.setText(lk.description)
+        except KeyError:
+            pass
+
+    def _on_apply_builtin_look(self) -> None:
+        look_id = str(self.look_combo.currentData() or "")
+        if not look_id:
+            return
+        try:
+            intensity = self.look_intensity_slider.value()
+            if intensity <= 0.01:
+                intensity = 1.0
+                self.look_intensity_slider.set_value_silently(1.0)
+            self._active_builtin_look_id = look_id
+            lk = get_builtin_look(look_id)
+            new_state = apply_builtin_look(
+                look_id,
+                base_color_management=self.state.color_management,
+                intensity=intensity,
+                preserve_ratio=self.state.ratio,
+            )
+            self.apply_state_to_ui(new_state)
+            self._flush_drx_now()
+            self._set_status(
+                f"Applied built-in look '{lk.name}' ({int(round(intensity * 100))}%) as native nodes."
+            )
+        except Exception as exc:
+            self._set_status(str(exc), error=True)
+
+    def _on_look_intensity_changed(self, val: float) -> None:
+        if self._syncing_ui or not self._active_builtin_look_id:
+            return
+        try:
+            new_state = apply_builtin_look(
+                self._active_builtin_look_id,
+                base_color_management=self.state.color_management,
+                intensity=val,
+                preserve_ratio=self.state.ratio,
+            )
+            self.apply_state_to_ui(new_state)
+            self._schedule_drx_sync()
+        except Exception as exc:
+            self._set_status(str(exc), error=True)
+
+    def _on_pick_color_toggled(self, checked: bool) -> None:
+        self.color_shifter.setVisible(bool(checked))
+        if checked and not self.color_shifter.has_frame():
+            self.color_shifter.grab_live_frame()
+
+    def _on_eyedropper_color_picked(self, res: object) -> None:
+        if not isinstance(res, ColorPickResult):
+            return
+        if res.is_achromatic:
+            self._set_status(
+                f"Sampled neutral gray {res.hex_code} — adjust WB Temp/Tint or Tone instead."
+            )
+            return
+
+        self._active_slice = res.band_name
+        self.state.color_slice.enabled = True
+        self.state.color_slice.band(res.band_name).center = res.center_offset
+
+        self._syncing_ui = True
+        try:
+            if res.band_name in self.slice_buttons:
+                self.slice_buttons[res.band_name].setChecked(True)
+            self.color_enable_check.setChecked(True)
+            self._update_slice_controls_enabled(True)
+            self._load_active_slice_into_sliders()
+        finally:
+            self._syncing_ui = False
+
+        self._flush_drx_now()
+        sign = "+" if res.center_offset >= 0 else ""
+        self._set_status(
+            f"Targeted {res.band_name} (Center {sign}{res.center_offset:.3f}) from {res.hex_code}."
+        )
+
     def _select_color_slice_band(self, name: str) -> None:
         self._active_slice = name
         self._load_active_slice_into_sliders()
@@ -1033,6 +1358,13 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             return
         self.state.color_slice.enabled = bool(checked)
         self._toggle_native_module("COLOR", checked)
+
+    def _on_slice_center_changed(self, val: float) -> None:
+        if self._syncing_ui:
+            return
+        self.state.color_slice.band(self._active_slice).center = val
+        self._refresh_slice_pill_dots()
+        self._schedule_drx_sync()
 
     def _on_slice_hue_changed(self, val: float) -> None:
         if self._syncing_ui:
@@ -1076,6 +1408,42 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self.state.bw.enabled = bool(checked)
         self._toggle_native_module("BW", checked)
 
+    def _on_look_fx_toggled(self, checked: bool) -> None:
+        self._look_body_widget.setVisible(checked)
+        if self._syncing_ui:
+            return
+        self.state.look.enabled = bool(checked)
+        self._toggle_native_module("LOOK", checked)
+
+    def _on_look_core_changed(self, _index: int) -> None:
+        core_id = str(self.look_core_combo.currentData() or "clean")
+        is_print = core_id != "clean"
+        self.look_blend_slider.set_controls_enabled(is_print)
+        if self._syncing_ui:
+            return
+        self.state.look.core_look = core_id
+        if is_print and self.state.look.look_blend <= 1e-4:
+            self.state.look.look_blend = 0.45
+            self.look_blend_slider.set_value_silently(0.45)
+        elif not is_print:
+            self.state.look.look_blend = 0.0
+            self.look_blend_slider.set_value_silently(0.0)
+        self._flush_drx_now()
+
+    def _on_look_fx_param(self) -> None:
+        if self._syncing_ui:
+            return
+        self.state.look.look_blend = self.look_blend_slider.value()
+        self.state.look.bleach_bypass = self.look_bleach_slider.value()
+        self.state.look.faded_blacks = self.look_fade_slider.value()
+        self.state.look.highlight_rolloff = self.look_rolloff_slider.value()
+        self.state.look.subtractive_sat = self.look_subsat_slider.value()
+        self.state.look.split_amount = self.look_split_amt_slider.value()
+        self.state.look.split_angle = self.look_split_angle_slider.value()
+        self.state.look.gate_weave = self.look_weave_slider.value()
+        self.state.look.flicker = self.look_flicker_slider.value()
+        self._schedule_drx_sync()
+
     def _on_halation_toggled(self, checked: bool) -> None:
         self._hal_body_widget.setVisible(checked)
         if self._syncing_ui:
@@ -1114,9 +1482,18 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self.state.film.grain.enabled = bool(checked)
         self._toggle_native_module("GRAIN", checked)
 
+    def _on_grain_stock_changed(self, _index: int) -> None:
+        stock_id = str(self.grain_stock_combo.currentData() or "custom")
+        self._update_grain_custom_sliders_enabled(stock_id == "custom")
+        if self._syncing_ui:
+            return
+        self.state.film.grain.stock_preset = stock_id
+        self._flush_drx_now()
+
     def _on_grain_param(self) -> None:
         if self._syncing_ui:
             return
+        self.state.film.grain.stock_preset = "custom"
         self.state.film.grain.strength = self.grain_strength.value()
         self.state.film.grain.size = self.grain_size.value()
         self.state.film.grain.texture = self.grain_texture.value()
@@ -1135,6 +1512,25 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self.state.film.vignette.size = self.vig_size.value()
         self.state.film.vignette.softness = self.vig_softness.value()
         self.state.film.vignette.opacity = self.vig_opacity.value()
+        self._schedule_drx_sync()
+
+    def _on_ratio_toggled(self, checked: bool) -> None:
+        self._ratio_body_widget.setVisible(checked)
+        if self._syncing_ui:
+            return
+        self.state.ratio.enabled = bool(checked)
+        self._toggle_native_module("RATIO", checked)
+
+    def _on_ratio_aspect_changed(self, _index: int) -> None:
+        if self._syncing_ui:
+            return
+        self.state.ratio.aspect = str(self.ratio_combo.currentData() or "2.39")
+        self._flush_drx_now()
+
+    def _on_ratio_param(self) -> None:
+        if self._syncing_ui:
+            return
+        self.state.ratio.edge_softness = self.ratio_softness.value()
         self._schedule_drx_sync()
 
     def _toggle_native_module(self, label: str, enabled: bool) -> None:

@@ -10,7 +10,13 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from nodecraft.engine.drx_engine import COLOR_SLICE_ORDER, ColorSliceBandValues
+from nodecraft.engine.drx_engine import (
+    ASPECT_RATIO_BY_ID,
+    COLOR_SLICE_ORDER,
+    FILM_GRAIN_ENUM_BY_ID,
+    FILM_LOOK_CORE_ENUM_BY_ID,
+    ColorSliceBandValues,
+)
 
 DEFAULT_PIVOT = 0.435
 
@@ -156,17 +162,19 @@ class ToneState:
 
 @dataclass
 class ColorSliceBandState:
-    """Single Color Slice band (Hue, Saturation, Density)."""
+    """Single Color Slice band (Hue, Saturation, Density, Center)."""
 
     hue: float = 0.0      # -0.50 .. +0.50 (Resolve UI sign)
     sat: float = 1.0      #  0.00 ..  2.00
     density: float = 0.0  # -1.00 .. +1.00
+    center: float = 0.0   # -0.50 .. +0.50 (Resolve UI Center)
 
     def clamped(self) -> ColorSliceBandState:
         return ColorSliceBandState(
             hue=round(_clamp(self.hue, -0.5, 0.5), 4),
             sat=round(_clamp(self.sat, 0.0, 2.0), 4),
             density=round(_clamp(self.density, -1.0, 1.0), 4),
+            center=round(_clamp(self.center, -0.5, 0.5), 4),
         )
 
     def is_non_neutral(self) -> bool:
@@ -174,15 +182,19 @@ class ColorSliceBandState:
             not _is_close(self.hue, 0.0)
             or not _is_close(self.sat, 1.0)
             or not _is_close(self.density, 0.0)
+            or not _is_close(self.center, 0.0)
         )
 
     def to_band_values(self) -> ColorSliceBandValues:
         c = self.clamped()
-        return ColorSliceBandValues(sat=c.sat, density=c.density, hue=c.hue)
+        return ColorSliceBandValues(sat=c.sat, density=c.density, hue=c.hue, center=c.center)
 
     def to_dict(self) -> dict[str, float]:
         c = self.clamped()
-        return {"hue": c.hue, "sat": c.sat, "density": c.density}
+        data = {"hue": c.hue, "sat": c.sat, "density": c.density}
+        if abs(c.center) > 1e-5:
+            data["center"] = c.center
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> ColorSliceBandState:
@@ -191,6 +203,7 @@ class ColorSliceBandState:
             hue=float(d.get("hue", 0.0)),
             sat=float(d.get("sat", 1.0)),
             density=float(d.get("density", 0.0)),
+            center=float(d.get("center", 0.0)),
         ).clamped()
 
 
@@ -320,6 +333,120 @@ class BwState:
 
 
 @dataclass
+class LookState:
+    """Native `LOOK` node (ResolveFX Film Look Creator 1.4 verified controls)."""
+
+    enabled: bool = False
+    core_look: str = "clean"          # clean | cinematic | rochester | akasaka | elated | vintage
+    look_blend: float = 0.0           # 0.0 .. 1.0 (film stock character blend)
+    bleach_bypass: float = 0.0        # 0.0 .. 1.0
+    faded_blacks: float = 0.0         # 0.0 .. 1.0
+    highlight_rolloff: float = 0.0    # 0.0 .. 1.0 (Highlight Compressor)
+    subtractive_sat: float = 1.0      # 0.0 .. 2.0
+    split_amount: float = 0.0         # 0.0 .. 1.0 (Split Tone strength)
+    split_angle: float = 20.0         # 0.0 .. 360.0 deg
+    split_pivot: float = 0.30         # 0.0 .. 1.0
+    gate_weave: float = 0.0           # 0.0 .. 1.0 (Analog Gate Weave)
+    flicker: float = 0.0              # 0.0 .. 1.0 (Analog Flicker)
+
+    def clamped(self) -> LookState:
+        core = str(self.core_look or "clean")
+        if core not in FILM_LOOK_CORE_ENUM_BY_ID:
+            core = "clean"
+        return LookState(
+            enabled=bool(self.enabled),
+            core_look=core,
+            look_blend=round(_clamp(self.look_blend, 0.0, 1.0), 4),
+            bleach_bypass=round(_clamp(self.bleach_bypass, 0.0, 1.0), 4),
+            faded_blacks=round(_clamp(self.faded_blacks, 0.0, 1.0), 4),
+            highlight_rolloff=round(_clamp(self.highlight_rolloff, 0.0, 1.0), 4),
+            subtractive_sat=round(_clamp(self.subtractive_sat, 0.0, 2.0), 4),
+            split_amount=round(_clamp(self.split_amount, 0.0, 1.0), 4),
+            split_angle=round(_clamp(self.split_angle, 0.0, 360.0), 2),
+            split_pivot=round(_clamp(self.split_pivot, 0.0, 1.0), 4),
+            gate_weave=round(_clamp(self.gate_weave, 0.0, 1.0), 4),
+            flicker=round(_clamp(self.flicker, 0.0, 1.0), 4),
+        )
+
+    def is_active(self) -> bool:
+        return self.enabled
+
+    def to_dict(self) -> dict[str, Any]:
+        c = self.clamped()
+        return {
+            "enabled": c.enabled,
+            "core_look": c.core_look,
+            "look_blend": c.look_blend,
+            "bleach_bypass": c.bleach_bypass,
+            "faded_blacks": c.faded_blacks,
+            "highlight_rolloff": c.highlight_rolloff,
+            "subtractive_sat": c.subtractive_sat,
+            "split_amount": c.split_amount,
+            "split_angle": c.split_angle,
+            "split_pivot": c.split_pivot,
+            "gate_weave": c.gate_weave,
+            "flicker": c.flicker,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> LookState:
+        d = data or {}
+        return cls(
+            enabled=bool(d.get("enabled", False)),
+            core_look=str(d.get("core_look", "clean")),
+            look_blend=float(d.get("look_blend", 0.0)),
+            bleach_bypass=float(d.get("bleach_bypass", 0.0)),
+            faded_blacks=float(d.get("faded_blacks", 0.0)),
+            highlight_rolloff=float(d.get("highlight_rolloff", 0.0)),
+            subtractive_sat=float(d.get("subtractive_sat", 1.0)),
+            split_amount=float(d.get("split_amount", 0.0)),
+            split_angle=float(d.get("split_angle", 20.0)),
+            split_pivot=float(d.get("split_pivot", 0.30)),
+            gate_weave=float(d.get("gate_weave", 0.0)),
+            flicker=float(d.get("flicker", 0.0)),
+        ).clamped()
+
+
+@dataclass
+class RatioState:
+    """Native `RATIO` node (ResolveFX Transform 1.4 aspect matte)."""
+
+    enabled: bool = False
+    aspect: str = "2.39"
+    edge_softness: float = 0.0
+
+    def clamped(self) -> RatioState:
+        asp = str(self.aspect or "2.39")
+        if asp not in ASPECT_RATIO_BY_ID:
+            asp = "2.39"
+        return RatioState(
+            enabled=bool(self.enabled),
+            aspect=asp,
+            edge_softness=round(_clamp(self.edge_softness, 0.0, 1.0), 4),
+        )
+
+    def is_active(self) -> bool:
+        return self.enabled
+
+    def to_dict(self) -> dict[str, Any]:
+        c = self.clamped()
+        return {
+            "enabled": c.enabled,
+            "aspect": c.aspect,
+            "edge_softness": c.edge_softness,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> RatioState:
+        d = data or {}
+        return cls(
+            enabled=bool(d.get("enabled", False)),
+            aspect=str(d.get("aspect", "2.39")),
+            edge_softness=float(d.get("edge_softness", 0.0)),
+        ).clamped()
+
+
+@dataclass
 class HalationState:
     """Native `HALATION` node (ResolveFX Halation 1.1 verified sliders)."""
 
@@ -399,16 +526,21 @@ class GlowState:
 
 @dataclass
 class GrainState:
-    """Native `GRAIN` node (ResolveFX Film Grain 3.2 verified sliders)."""
+    """Native `GRAIN` node (ResolveFX Film Grain 3.2 verified stock presets & sliders)."""
 
     enabled: bool = False
-    strength: float = 0.15  # GrainStrength [0.0, 1.0]
-    size: float = 0.66      # GrainSize     [0.0, 1.0]
-    texture: float = 0.70   # Textureness   [0.0, 1.0]
+    stock_preset: str = "custom"  # verified id in FILM_GRAIN_ENUM_BY_ID
+    strength: float = 0.15        # GrainStrength [0.0, 1.0] (used when stock_preset == "custom")
+    size: float = 0.66            # GrainSize     [0.0, 1.0]
+    texture: float = 0.70         # Textureness   [0.0, 1.0]
 
     def clamped(self) -> GrainState:
+        preset = str(self.stock_preset or "custom")
+        if preset not in FILM_GRAIN_ENUM_BY_ID:
+            preset = "custom"
         return GrainState(
             enabled=bool(self.enabled),
+            stock_preset=preset,
             strength=round(_clamp(self.strength, 0.0, 1.0), 4),
             size=round(_clamp(self.size, 0.0, 1.0), 4),
             texture=round(_clamp(self.texture, 0.0, 1.0), 4),
@@ -418,6 +550,7 @@ class GrainState:
         c = self.clamped()
         return {
             "enabled": c.enabled,
+            "stock_preset": c.stock_preset,
             "strength": c.strength,
             "size": c.size,
             "texture": c.texture,
@@ -428,6 +561,7 @@ class GrainState:
         d = data or {}
         return cls(
             enabled=bool(d.get("enabled", False)),
+            stock_preset=str(d.get("stock_preset", "custom")),
             strength=float(d.get("strength", 0.15)),
             size=float(d.get("size", 0.66)),
             texture=float(d.get("texture", 0.70)),
@@ -529,7 +663,9 @@ class GradeState:
     color_slice: ColorSliceState = field(default_factory=ColorSliceState)
     skin: SkinState = field(default_factory=SkinState)
     bw: BwState = field(default_factory=BwState)
+    look: LookState = field(default_factory=LookState)
     film: FilmFxState = field(default_factory=FilmFxState)
+    ratio: RatioState = field(default_factory=RatioState)
 
     def clamped(self) -> GradeState:
         return GradeState(
@@ -539,7 +675,9 @@ class GradeState:
             color_slice=self.color_slice.clamped(),
             skin=self.skin.clamped(),
             bw=self.bw.clamped(),
+            look=self.look.clamped(),
             film=self.film.clamped(),
+            ratio=self.ratio.clamped(),
         )
 
     def is_neutral(self) -> bool:
@@ -550,7 +688,9 @@ class GradeState:
             or self.color_slice.is_active()
             or self.skin.is_active()
             or self.bw.is_active()
+            or self.look.is_active()
             or self.film.is_active()
+            or self.ratio.is_active()
         )
 
     def managed_enabled_map(self) -> dict[str, bool]:
@@ -563,11 +703,13 @@ class GradeState:
             "COLOR": c.color_slice.enabled,
             "SKIN": c.skin.enabled,
             "BW": c.bw.enabled,
+            "LOOK": c.look.enabled,
             "HALATION": c.film.halation.enabled,
             "GLOW": c.film.glow.enabled,
             "CST OUT": c.color_management.output_cst_enabled,
             "GRAIN": c.film.grain.enabled,
             "VIGNETTE": c.film.vignette.enabled,
+            "RATIO": c.ratio.enabled,
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -579,7 +721,9 @@ class GradeState:
             "color_slice": c.color_slice.to_dict(),
             "skin": c.skin.to_dict(),
             "bw": c.bw.to_dict(),
+            "look": c.look.to_dict(),
             "film": c.film.to_dict(),
+            "ratio": c.ratio.to_dict(),
         }
 
     @classmethod
@@ -592,5 +736,7 @@ class GradeState:
             color_slice=ColorSliceState.from_dict(d.get("color_slice")),
             skin=SkinState.from_dict(d.get("skin")),
             bw=BwState.from_dict(d.get("bw")),
+            look=LookState.from_dict(d.get("look")),
             film=FilmFxState.from_dict(d.get("film")),
+            ratio=RatioState.from_dict(d.get("ratio")),
         ).clamped()

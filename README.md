@@ -4,7 +4,7 @@
 
 > **Zero DCTL. Zero `.cube` LUTs.** Every adjustment Nodecraft makes creates and updates real DaVinci Resolve nodes—so you can click any node in the Color Page and inspect or tweak native wheels, curves, ColorSlice, and native ResolveFX directly.
 
-![Version](https://img.shields.io/badge/version-v1.1.0-1f6feb)
+![Version](https://img.shields.io/badge/version-v1.2.0-1f6feb)
 ![DaVinci Resolve Studio](https://img.shields.io/badge/DaVinci%20Resolve%20Studio-20.3%2B-2d333b)
 ![Python](https://img.shields.io/badge/Python-3.14%2B-2d333b)
 ![UI](https://img.shields.io/badge/UI-PySide6-2d333b)
@@ -61,14 +61,16 @@ Most slider panels wrap baked LUTs or custom shaders that hide your grade inside
 
 ### Adaptive Modular Nodes *(instantiated only when active)*
 - **Mid-Pipeline (`TONE` -> `CST OUT`):**
-  - `COLOR` — 7-Band Color Slice (`Red`, `Skin`, `Yellow`, `Green`, `Cyan`, `Blue`, `Magenta`: Hue, Saturation, Density)
+  - `COLOR` — 7-Band Color Slice (`Red`, `Skin`, `Yellow`, `Green`, `Cyan`, `Blue`, `Magenta`: **Center**, Hue, Saturation, Density) with inline **Eyedropper Color Shifter**
   - `SKIN` — Dedicated native Color Slice Skin-band protection node placed directly after `COLOR`
   - `BW` — Monochrome RGB Mixer
+  - `LOOK` — Native ResolveFX Film Look Creator (Print Core, **Bleach Bypass**, **Faded Blacks**, **Highlight Roll-Off**, Subtractive Sat, **Split Tone**, **Gate Weave**, **Flicker**)
   - `HALATION` — Native ResolveFX Halation (`Strength`, `Spread`, `Threshold`)
   - `GLOW` — Native ResolveFX Glow (`Gain`, `Spread`, `Threshold`, `Opacity`)
 - **Post-Output (after `CST OUT`):**
-  - `GRAIN` — Native ResolveFX Film Grain (`Strength`, `Size`, `Texture`)
+  - `GRAIN` — Native ResolveFX Film Grain (`Custom Sliders` + 10 verified `8mm` / `16mm` / `35mm` film stock presets)
   - `VIGNETTE` — Native ResolveFX Vignette (`Size`, `Softness`, `Opacity`)
+  - `RATIO` — Native ResolveFX Transform aspect matte (`2.39:1`, `2.00:1`, `1.85:1`, `1.66:1`, `4:3`, `1:1`, `9:16` + `Edge Softness`)
 
 ### Verified Camera Input Profiles (16)
 Rec.709 (skip `CST IN`) plus 15 round-trip verified LOG transforms:
@@ -155,6 +157,9 @@ The uninstaller removes the Resolve script shim and `install.json` while **prese
 
 ## Key Features
 
+- **Built-In Curated Looks (8 Native Node Recipes):** One-click editable looks (*Clean Cinema*, *Amber Coast*, *Tungsten Noir*, *Bleach Print*, *Faded Matte*, *Soft Portrait*, *Nordic Cool*, *Silver Mono*) with a live **Look Intensity (`0–100%`)** blender that keeps your active Camera CST and aspect framing untouched.
+- **Interactive Eyedropper Color Shifter:** Click `Pick` inside **Color Slice (7-Band)** to sample any color on the live Resolve frame—Nodecraft maps it in OkLCh to the closest ColorSlice band and automatically shifts Resolve's native **`Center`** slider onto that hue.
+- **Analog Film Lab (`LOOK`, `GRAIN`, `RATIO`):** Native **Bleach Bypass**, **Faded Blacks**, **Highlight Roll-Off**, **Split Tone**, **Gate Weave**, **Flicker**, 10 native `8mm`/`16mm`/`35mm` **Film Grain** stock presets, and per-clip **Aspect Matte (`RATIO`)** without touching Timeline Project Settings.
 - **Hybrid Flicker-Free Engine:** Instant `SetCDL` for live Exposure & Saturation, instant `SetNodeEnabled` for module toggles and `B/A` bypass, and `150 ms` debounced lossless `.drx` Protobuf merging for Tone, White Balance, 7-band Color Slice, CST, and native ResolveFX.
 - **Offline Reference Color Matcher (OkLab):** Load any local reference still (`.jpg`, `.png`, `.tif`, `.webp`), adjust **Match Strength** and **Skin Protection** (Fitzpatrick I–VI OkLCh skin detection + dedicated native `SKIN` node), detect monochrome B&W references automatically, and apply 100% native editable nodes.
 - **8-Color Dominant Palette & Studio Card Export:** Deterministic seeded OkLab K-Means++ swatch extraction from either the live Resolve frame or a reference still, sortable by Luminance, Dominance, or Hue, with single/all `#HEX` clipboard copy and `1600px` PNG Palette Card export.
@@ -178,6 +183,8 @@ NODECRAFT/
 │   │   ├── drx_engine.py     # Lossless Resolve 20.3+ .drx XML/Zstd/Protobuf graph codec
 │   │   ├── state.py          # Typed GradeState model & value clamping
 │   │   ├── presets.py        # 16 verified Camera CSTs, 3 Output CSTs & JSON PresetStore
+│   │   ├── looks.py          # 8 original curated built-in cinematic looks (100% native nodes)
+│   │   ├── color_picker.py   # OkLCh median eyedropper -> ColorSlice band & Center mapper
 │   │   ├── planner.py        # Adaptive DWG node planner & .drx -> GradeState hydration
 │   │   ├── matcher.py        # Deterministic offline OkLab/OkLCh reference color matcher
 │   │   ├── palette.py        # Seeded OkLab 8-color palette, PNG cards & wipe GIF exports
@@ -185,6 +192,7 @@ NODECRAFT/
 │   ├── ui/
 │   │   ├── theme.py          # Dark-neutral native Resolve QSS theme
 │   │   ├── widgets.py        # ParameterSlider, CollapsibleSection, NodeStripWidget
+│   │   ├── color_shifter_widget.py # Interactive frame eyedropper targeting ColorSlice
 │   │   ├── match_panel.py    # Match & Tools tab (Matcher, Palette, Split Comparison)
 │   │   └── main_window.py    # Floating PySide6 panel & debounced live sync
 │   └── app.py                # CLI & GUI launcher (`nodecraft` / `python -m nodecraft`)

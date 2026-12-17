@@ -59,7 +59,8 @@ PARAM_HIGHLIGHTS = 2248147216       # f32 (entry.f2.f1)
 PARAM_SHADOWS = 2248147217          # f32 (entry.f2.f1)
 PARAM_TEMP = 2248147221             # f32 (entry.f2.f1)
 PARAM_TINT = 2248147222             # f32 (entry.f2.f1)
-PARAM_COLOR_SLICE_SAT = 2248148486  # nested message (entry.f2.f24.f1[0..6])
+PARAM_COLOR_SLICE_SAT = 2248148486     # nested message (entry.f2.f24.f1[0..6])
+PARAM_COLOR_SLICE_CENTER = 2248148487  # packed <7f (entry.f2.f12.f1)
 
 # Color Slice 7-band ordering verified in Resolve 20.3.2 UI & 07_color_slice.drx.
 COLOR_SLICE_ORDER: tuple[str, ...] = (
@@ -83,10 +84,57 @@ META_COLOR_SLICE_ACTIVE = 3221225692  # {f4: 1}
 
 # Verified native ResolveFX plugin identifiers & versions (Resolve 20.3.2.9).
 OFX_PLUGIN_CST = "com.blackmagicdesign.resolvefx.colorspacetransformv2"
+OFX_PLUGIN_FILM_LOOK = "com.blackmagicdesign.resolvefx.filmlook"
 OFX_PLUGIN_FILM_GRAIN = "com.blackmagicdesign.resolvefx.filmgrain"
 OFX_PLUGIN_HALATION = "com.blackmagicdesign.resolvefx.halationplugin"
 OFX_PLUGIN_GLOW = "com.blackmagicdesign.resolvefx.glow"
 OFX_PLUGIN_VIGNETTE = "com.blackmagicdesign.resolvefx.vignette"
+OFX_PLUGIN_TRANSFORM = "com.blackmagicdesign.resolvefx.transform"
+
+# Verified native Film Grain 3.2 stock presets (id, display label, Resolve enum).
+FILM_GRAIN_STOCK_PRESETS: tuple[tuple[str, str, str], ...] = (
+    ("custom", "Custom Sliders", "GRAIN_PRE_CUSTOM"),
+    ("8mm_50d", "8mm 50D", "GRAIN_PRE_8MM_50D"),
+    ("8mm_250d", "8mm 250D", "GRAIN_PRE_8MM_250D"),
+    ("8mm_500t", "8mm 500T", "GRAIN_PRE_8MM_500T"),
+    ("16mm_50d", "16mm 50D", "GRAIN_PRE_16MM_50D"),
+    ("16mm_250d", "16mm 250D", "GRAIN_PRE_16MM_250D"),
+    ("16mm_500t", "16mm 500T", "GRAIN_PRE_16MM_500T"),
+    ("16mm_reversal", "16mm Reversal", "GRAIN_PRE_16MM_Reversal"),
+    ("35mm_200t", "35mm 200T", "GRAIN_PRE_35MM_200T"),
+    ("35mm_400t", "35mm 400T", "GRAIN_PRE_35MM_400T"),
+    ("35mm_bw", "35mm Reversal B&W", "GRAIN_PRE_35MM_ReversalBW"),
+)
+FILM_GRAIN_ENUM_BY_ID: dict[str, str] = {pid: enum for pid, _lbl, enum in FILM_GRAIN_STOCK_PRESETS}
+FILM_GRAIN_ID_BY_ENUM: dict[str, str] = {enum: pid for pid, _lbl, enum in FILM_GRAIN_STOCK_PRESETS}
+
+# Verified native Film Look Creator 1.4 core look profiles (id, display label, Resolve enum).
+FILM_LOOK_CORE_PRESETS: tuple[tuple[str, str, str], ...] = (
+    ("clean", "Clean Slate", "CoreLookCinematic"),
+    ("cinematic", "Cinema Print", "CoreLookCinematic"),
+    ("rochester", "Classic Warm Print", "CoreLookRochester"),
+    ("akasaka", "Crisp Cool Print", "CoreLookAkasaka"),
+    ("elated", "Vibrant Print", "CoreLookElated"),
+    ("vintage", "Vintage Print", "CoreLookVintage"),
+)
+FILM_LOOK_CORE_ENUM_BY_ID: dict[str, str] = {
+    pid: enum for pid, _lbl, enum in FILM_LOOK_CORE_PRESETS
+}
+FILM_LOOK_CORE_ID_BY_ENUM: dict[str, str] = {
+    enum: pid for pid, _lbl, enum in FILM_LOOK_CORE_PRESETS if pid != "clean"
+}
+
+# Native Aspect Ratio presets rendered via ResolveFX Transform crop matte (id, label, ratio).
+ASPECT_RATIO_PRESETS: tuple[tuple[str, str, float], ...] = (
+    ("2.39", "2.39:1 Scope", 2.39),
+    ("2.00", "2.00:1 Univisium", 2.00),
+    ("1.85", "1.85:1 Theatrical", 1.85),
+    ("1.66", "1.66:1 European", 1.66),
+    ("1.33", "4:3 Classic", 4.0 / 3.0),
+    ("1.00", "1:1 Square", 1.0),
+    ("0.5625", "9:16 Vertical", 9.0 / 16.0),
+)
+ASPECT_RATIO_BY_ID: dict[str, float] = {aid: val for aid, _lbl, val in ASPECT_RATIO_PRESETS}
 
 OFX_MAGIC_VER = 5195353
 NODE_TYPE_CORRECTOR = 44
@@ -275,7 +323,8 @@ class ColorSliceBandValues:
 
     sat: float = 1.0
     density: float = 0.0
-    hue: float = 0.0  # Resolve UI Hue; stored negated in .drx field 4
+    hue: float = 0.0     # Resolve UI Hue; stored negated in .drx field 4
+    center: float = 0.0  # Resolve UI Center; stored in packed <7f param 2248148487
 
 
 @dataclass
@@ -336,6 +385,17 @@ def _encode_slice_param_entry(
     return _msg_field(3, [_varint_field(1, param_id), _msg_field(2, val_msg)])
 
 
+def _encode_slice_center_entry(centers: tuple[float, ...]) -> RawField:
+    """Encode verified Color Slice 7-band Center array (`param 2248148487`, packed `<7f`)."""
+    if len(centers) != len(COLOR_SLICE_ORDER):
+        raise ValueError(
+            f"Color Slice Center requires {len(COLOR_SLICE_ORDER)} bands, got {len(centers)}."
+        )
+    packed = struct.pack("<7f", *(float(c) for c in centers))
+    val_msg = [_msg_field(12, [_bytes_field(1, packed)])]
+    return _msg_field(3, [_varint_field(1, PARAM_COLOR_SLICE_CENTER), _msg_field(2, val_msg)])
+
+
 def _upsert_node_params(
     existing_f9_bytes: bytes | None,
     float_params: dict[int, float],
@@ -389,6 +449,15 @@ def _upsert_node_params(
         param_map[pid] = _encode_scalar_param_entry(pid, int(ival))
     for pid, svals in slice_params.items():
         param_map[pid] = _encode_slice_param_entry(pid, svals)
+        if pid == PARAM_COLOR_SLICE_SAT:
+            centers = tuple(
+                float(item.center) if isinstance(item, ColorSliceBandValues) else 0.0
+                for item in svals
+            )
+            if any(abs(c) > 1e-6 for c in centers):
+                param_map[PARAM_COLOR_SLICE_CENTER] = _encode_slice_center_entry(centers)
+            else:
+                param_map.pop(PARAM_COLOR_SLICE_CENTER, None)
 
     new_f2 = other_f2 + [param_map[pid] for pid in sorted(param_map.keys())]
     f6_fields = _set_or_replace(f6_fields, _msg_field(2, new_f2))
@@ -926,6 +995,7 @@ def read_node_params(drx_xml: str) -> list[dict[str, Any]]:
         int_params: dict[int, int] = {}
         slice_params: dict[int, list[float]] = {}
         color_slice_bands: list[dict[str, float]] = []
+        color_slice_centers: list[float] = []
 
         f9 = _get_first(nf, 9)
         if f9 and isinstance(f9.value, bytes):
@@ -946,11 +1016,28 @@ def read_node_params(drx_xml: str) -> list[dict[str, Any]]:
                             pvf = parse_fields(pv.value)
                             f32_f = _get_first(pvf, 1)
                             var_f = _get_first(pvf, 2)
+                            ctr_f = _get_first(pvf, 12)
                             sl_f = _get_first(pvf, 24)
                             if f32_f and f32_f.wire_type == 5 and isinstance(f32_f.value, bytes):
                                 float_params[pid] = round(struct.unpack("<f", f32_f.value)[0], 5)
                             elif var_f and var_f.wire_type == 0 and isinstance(var_f.value, int):
                                 int_params[pid] = var_f.value
+                            elif (
+                                pid == PARAM_COLOR_SLICE_CENTER
+                                and ctr_f
+                                and ctr_f.wire_type == 2
+                                and isinstance(ctr_f.value, bytes)
+                            ):
+                                packed_f = _get_first(parse_fields(ctr_f.value), 1)
+                                if (
+                                    packed_f
+                                    and packed_f.wire_type == 2
+                                    and isinstance(packed_f.value, bytes)
+                                    and len(packed_f.value) == 28
+                                ):
+                                    color_slice_centers = [
+                                        round(v, 5) for v in struct.unpack("<7f", packed_f.value)
+                                    ]
                             elif sl_f and sl_f.wire_type == 2 and isinstance(sl_f.value, bytes):
                                 vals: list[float] = []
                                 bands_decoded: list[dict[str, float]] = []
@@ -977,12 +1064,23 @@ def read_node_params(drx_xml: str) -> list[dict[str, Any]]:
                                         )
                                         vals.append(sat_v)
                                         bands_decoded.append(
-                                            {"sat": sat_v, "density": den_v, "hue": hue_v}
+                                            {"sat": sat_v, "density": den_v, "hue": hue_v, "center": 0.0}
                                         )
                                 if vals:
                                     slice_params[pid] = vals
                                 if pid == PARAM_COLOR_SLICE_SAT and bands_decoded:
                                     color_slice_bands = bands_decoded
+
+        if color_slice_centers and len(color_slice_centers) == len(COLOR_SLICE_ORDER):
+            if not color_slice_bands:
+                color_slice_bands = [
+                    {"sat": 1.0, "density": 0.0, "hue": 0.0, "center": c}
+                    for c in color_slice_centers
+                ]
+            else:
+                for idx, cval in enumerate(color_slice_centers):
+                    if idx < len(color_slice_bands):
+                        color_slice_bands[idx]["center"] = cval
 
         enabled = True
         color_slice_active = False
@@ -1038,6 +1136,7 @@ def read_node_params(drx_xml: str) -> list[dict[str, Any]]:
                 "int_params": int_params,
                 "slice_params": slice_params,
                 "color_slice_bands": color_slice_bands,
+                "color_slice_centers": color_slice_centers,
                 "color_slice_active": color_slice_active,
                 "ofx_plugin_id": ofx_plugin_id,
                 "ofx_params": ofx_params,
@@ -1152,6 +1251,128 @@ def make_glow_spec(
         ofx_plugin_id=OFX_PLUGIN_GLOW,
         ofx_params=params,
         ofx_flags=(1, 1),
+    )
+
+
+def make_film_look_spec(
+    enabled: bool = True,
+    *,
+    core_look: str = "clean",
+    look_blend: float = 0.0,
+    bleach_bypass: float = 0.0,
+    faded_blacks: float = 0.0,
+    highlight_rolloff: float = 0.0,
+    subtractive_sat: float = 1.0,
+    split_amount: float = 0.0,
+    split_angle: float = 20.0,
+    split_pivot: float = 0.30,
+    gate_weave: float = 0.0,
+    flicker: float = 0.0,
+) -> NodeSpec:
+    """Create a verified native ResolveFX Film Look Creator (`1.4`) `LOOK` NodeSpec.
+
+    Explicitly disables overlapping internal FX (vignette, halation, bloom, grain,
+    film gate) so Nodecraft's dedicated adaptive nodes stay cleanly modular.
+    """
+    core_enum = FILM_LOOK_CORE_ENUM_BY_ID.get(core_look, "CoreLookCinematic")
+    eff_look_blend = 0.0 if core_look == "clean" else float(look_blend)
+    split_on = 1 if float(split_amount) > 1e-4 else 0
+    weave_on = 1 if float(gate_weave) > 1e-4 else 0
+    flicker_on = 1 if float(flicker) > 1e-4 else 0
+
+    has_color_work = (
+        eff_look_blend > 1e-4
+        or float(bleach_bypass) > 1e-4
+        or float(faded_blacks) > 1e-4
+        or float(highlight_rolloff) > 1e-4
+        or abs(float(subtractive_sat) - 1.0) > 1e-4
+        or split_on == 1
+    )
+    has_motion_fx = weave_on == 1 or flicker_on == 1
+
+    params: list[tuple[str, str | int | float]] = [
+        ("bloomIsEnable", 0),
+        ("colorBleachBypass", float(bleach_bypass)),
+        ("colorContrast2", 1.0),
+        ("colorFade", float(faded_blacks)),
+        ("colorHighlights", float(highlight_rolloff)),
+        ("colorPostSat", float(subtractive_sat)),
+        ("colorRichness", 1.0),
+        ("colorSourceTint", 0.0),
+        ("colourBlend", 1.0 if has_color_work else 0.0),
+        ("effectsBlend", 1.0 if has_motion_fx else 0.0),
+        ("filmGateIsEnable", 0),
+        ("filmLookBlend", eff_look_blend),
+        ("filmLookCore", core_enum),
+        ("flickerAmount", float(flicker)),
+        ("flickerIsEnable", flicker_on),
+        ("flickerRate", 0.50),
+        ("gateWeaveAmount", float(gate_weave)),
+        ("gateWeaveIsEnable", weave_on),
+        ("gateWeaveRate", 0.50),
+        ("globalPreset", "GlobalPresetCustom" if has_color_work else "GlobalPresetCleanSlate"),
+        ("grainIsEnable", 0),
+        ("halationIsEnable", 0),
+        ("resolvefxVersion", "1.4"),
+        ("splitAmount", float(split_amount)),
+        ("splitAngle", float(split_angle)),
+        ("splitIsEnable", split_on),
+        ("splitIsProtectNeutrals", 1),
+        ("splitPivot", float(split_pivot)),
+        ("splitToneMode", "SplitModeNatural"),
+        ("vignetteIsEnable", 0),
+    ]
+    return NodeSpec(
+        label="LOOK",
+        enabled=enabled,
+        ofx_plugin_id=OFX_PLUGIN_FILM_LOOK,
+        ofx_params=params,
+        ofx_flags=(0, 0),
+    )
+
+
+def compute_aspect_crop(
+    target_aspect: float,
+    source_aspect: float = 16.0 / 9.0,
+) -> tuple[float, float, float, float]:
+    """Return `(cropT, cropB, cropL, cropR)` normalized crop amounts for a target ratio."""
+    if target_aspect <= 0.0 or source_aspect <= 0.0:
+        return (0.0, 0.0, 0.0, 0.0)
+    if target_aspect > source_aspect + 1e-4:
+        v = max(0.0, min(0.45, (1.0 - (source_aspect / target_aspect)) / 2.0))
+        v = round(v, 5)
+        return (v, v, 0.0, 0.0)
+    if target_aspect < source_aspect - 1e-4:
+        h = max(0.0, min(0.45, (1.0 - (target_aspect / source_aspect)) / 2.0))
+        h = round(h, 5)
+        return (0.0, 0.0, h, h)
+    return (0.0, 0.0, 0.0, 0.0)
+
+
+def make_ratio_spec(
+    enabled: bool = True,
+    *,
+    aspect: str = "2.39",
+    edge_softness: float = 0.0,
+    source_aspect: float = 16.0 / 9.0,
+) -> NodeSpec:
+    """Create a verified native ResolveFX Transform (`1.4`) `RATIO` aspect matte NodeSpec."""
+    target_ratio = ASPECT_RATIO_BY_ID.get(aspect, 2.39)
+    crop_t, crop_b, crop_l, crop_r = compute_aspect_crop(target_ratio, source_aspect)
+    return NodeSpec(
+        label="RATIO",
+        enabled=enabled,
+        ofx_plugin_id=OFX_PLUGIN_TRANSFORM,
+        ofx_params=[
+            ("cropB", crop_b),
+            ("cropL", crop_l),
+            ("cropR", crop_r),
+            ("cropT", crop_t),
+            ("edgeSoftness", float(edge_softness)),
+            ("isCrop", 1),
+            ("resolvefxVersion", "1.4"),
+        ],
+        ofx_flags=(0, 0),
     )
 
 

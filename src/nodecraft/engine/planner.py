@@ -17,11 +17,17 @@ import math
 from typing import Iterable
 
 from nodecraft.engine.drx_engine import (
+    ASPECT_RATIO_PRESETS,
     COLOR_SLICE_ORDER,
+    FILM_GRAIN_ENUM_BY_ID,
+    FILM_GRAIN_ID_BY_ENUM,
+    FILM_LOOK_CORE_ID_BY_ENUM,
     OFX_PLUGIN_CST,
     OFX_PLUGIN_FILM_GRAIN,
+    OFX_PLUGIN_FILM_LOOK,
     OFX_PLUGIN_GLOW,
     OFX_PLUGIN_HALATION,
+    OFX_PLUGIN_TRANSFORM,
     OFX_PLUGIN_VIGNETTE,
     PARAM_COLOR_SLICE_SAT,
     PARAM_CONTRAST,
@@ -43,10 +49,13 @@ from nodecraft.engine.drx_engine import (
     PARAM_TINT,
     ColorSliceBandValues,
     NodeSpec,
+    compute_aspect_crop,
     make_cst_spec,
     make_film_grain_spec,
+    make_film_look_spec,
     make_glow_spec,
     make_halation_spec,
+    make_ratio_spec,
     make_vignette_spec,
     read_node_params,
 )
@@ -68,6 +77,8 @@ from nodecraft.engine.state import (
     GradeState,
     GrainState,
     HalationState,
+    LookState,
+    RatioState,
     SkinState,
     ToneState,
     VignetteState,
@@ -209,6 +220,26 @@ def plan_node_specs(
     if s.bw.enabled or "BW" in keep_off:
         specs.append(build_bw_spec(enabled=s.bw.enabled))
 
+    # 5b. LOOK (Film Look Creator: Bleach Bypass, Faded Blacks, Highlight Roll-Off, Analog Motion)
+    if s.look.enabled or "LOOK" in keep_off:
+        lk = s.look
+        specs.append(
+            make_film_look_spec(
+                enabled=lk.enabled,
+                core_look=lk.core_look,
+                look_blend=lk.look_blend,
+                bleach_bypass=lk.bleach_bypass,
+                faded_blacks=lk.faded_blacks,
+                highlight_rolloff=lk.highlight_rolloff,
+                subtractive_sat=lk.subtractive_sat,
+                split_amount=lk.split_amount,
+                split_angle=lk.split_angle,
+                split_pivot=lk.split_pivot,
+                gate_weave=lk.gate_weave,
+                flicker=lk.flicker,
+            )
+        )
+
     # 6. HALATION (mid-pipeline, pre-CST OUT)
     if s.film.halation.enabled or "HALATION" in keep_off:
         h = s.film.halation
@@ -252,15 +283,24 @@ def plan_node_specs(
     # 9. GRAIN (post-CST OUT)
     if s.film.grain.enabled or "GRAIN" in keep_off:
         gr = s.film.grain
-        specs.append(
-            make_film_grain_spec(
-                enabled=gr.enabled,
-                preset="GRAIN_PRE_CUSTOM",
-                strength=gr.strength,
-                size=gr.size,
-                texture=gr.texture,
+        preset_enum = FILM_GRAIN_ENUM_BY_ID.get(gr.stock_preset, "GRAIN_PRE_CUSTOM")
+        if gr.stock_preset == "custom":
+            specs.append(
+                make_film_grain_spec(
+                    enabled=gr.enabled,
+                    preset=preset_enum,
+                    strength=gr.strength,
+                    size=gr.size,
+                    texture=gr.texture,
+                )
             )
-        )
+        else:
+            specs.append(
+                make_film_grain_spec(
+                    enabled=gr.enabled,
+                    preset=preset_enum,
+                )
+            )
 
     # 10. VIGNETTE (post-CST OUT)
     if s.film.vignette.enabled or "VIGNETTE" in keep_off:
@@ -271,6 +311,17 @@ def plan_node_specs(
                 size=v.size,
                 softness=v.softness,
                 transparency=v.transparency,
+            )
+        )
+
+    # 11. RATIO (post-VIGNETTE native Transform aspect matte)
+    if s.ratio.enabled or "RATIO" in keep_off:
+        rt = s.ratio
+        specs.append(
+            make_ratio_spec(
+                enabled=rt.enabled,
+                aspect=rt.aspect,
+                edge_softness=rt.edge_softness,
             )
         )
 
@@ -338,6 +389,7 @@ def state_from_drx(drx_xml: str) -> GradeState:
                     hue=float(raw_bands[idx].get("hue", 0.0)),
                     sat=float(raw_bands[idx].get("sat", 1.0)),
                     density=float(raw_bands[idx].get("density", 0.0)),
+                    center=float(raw_bands[idx].get("center", 0.0)),
                 )
                 for idx, name in enumerate(COLOR_SLICE_ORDER)
             }
@@ -360,6 +412,31 @@ def state_from_drx(drx_xml: str) -> GradeState:
         ip = n_bw.get("int_params") or {}
         if ip.get(PARAM_RGB_MIXER_MODE) == 4:
             bw.enabled = bool(n_bw.get("enabled", True))
+
+    look = LookState()
+    n_look = by_label.get("LOOK")
+    if n_look and n_look.get("ofx_plugin_id") == OFX_PLUGIN_FILM_LOOK:
+        op = n_look.get("ofx_params") or {}
+        l_blend = _as_float(op.get("filmLookBlend"), 0.0)
+        raw_core = str(op.get("filmLookCore") or "")
+        core_id = FILM_LOOK_CORE_ID_BY_ENUM.get(raw_core, "cinematic") if l_blend > 1e-4 else "clean"
+        split_on = int(op.get("splitIsEnable") or 0) != 0
+        weave_on = int(op.get("gateWeaveIsEnable") or 0) != 0
+        flicker_on = int(op.get("flickerIsEnable") or 0) != 0
+        look = LookState(
+            enabled=bool(n_look.get("enabled", True)),
+            core_look=core_id,
+            look_blend=l_blend,
+            bleach_bypass=_as_float(op.get("colorBleachBypass"), 0.0),
+            faded_blacks=_as_float(op.get("colorFade"), 0.0),
+            highlight_rolloff=_as_float(op.get("colorHighlights"), 0.0),
+            subtractive_sat=_as_float(op.get("colorPostSat"), 1.0),
+            split_amount=_as_float(op.get("splitAmount"), 0.0) if split_on else 0.0,
+            split_angle=_as_float(op.get("splitAngle"), 20.0),
+            split_pivot=_as_float(op.get("splitPivot"), 0.30),
+            gate_weave=_as_float(op.get("gateWeaveAmount"), 0.0) if weave_on else 0.0,
+            flicker=_as_float(op.get("flickerAmount"), 0.0) if flicker_on else 0.0,
+        )
 
     halation = HalationState()
     n_hal = by_label.get("HALATION")
@@ -388,8 +465,11 @@ def state_from_drx(drx_xml: str) -> GradeState:
     n_grain = by_label.get("GRAIN")
     if n_grain and n_grain.get("ofx_plugin_id") == OFX_PLUGIN_FILM_GRAIN:
         op = n_grain.get("ofx_params") or {}
+        raw_pre = str(op.get("filmGrainPresets") or "GRAIN_PRE_CUSTOM")
+        stock_id = FILM_GRAIN_ID_BY_ENUM.get(raw_pre, "custom")
         grain = GrainState(
             enabled=bool(n_grain.get("enabled", True)),
+            stock_preset=stock_id,
             strength=_as_float(op.get("GrainStrength"), grain.strength),
             size=_as_float(op.get("GrainSize"), grain.size),
             texture=_as_float(op.get("Textureness"), grain.texture),
@@ -407,6 +487,26 @@ def state_from_drx(drx_xml: str) -> GradeState:
             opacity=1.0 - trans,
         )
 
+    ratio = RatioState()
+    n_ratio = by_label.get("RATIO")
+    if n_ratio and n_ratio.get("ofx_plugin_id") == OFX_PLUGIN_TRANSFORM:
+        op = n_ratio.get("ofx_params") or {}
+        ct = _as_float(op.get("cropT"), 0.0)
+        cl = _as_float(op.get("cropL"), 0.0)
+        best_aspect = "2.39"
+        best_err = 999.0
+        for aid, _lbl, target_r in ASPECT_RATIO_PRESETS:
+            et, _eb, el, _er = compute_aspect_crop(target_r)
+            err = abs(ct - et) + abs(cl - el)
+            if err < best_err:
+                best_err = err
+                best_aspect = aid
+        ratio = RatioState(
+            enabled=bool(n_ratio.get("enabled", True)),
+            aspect=best_aspect,
+            edge_softness=_as_float(op.get("edgeSoftness"), 0.0),
+        )
+
     return GradeState(
         color_management=cm,
         base=base,
@@ -414,5 +514,7 @@ def state_from_drx(drx_xml: str) -> GradeState:
         color_slice=color_slice,
         skin=skin,
         bw=bw,
+        look=look,
         film=FilmFxState(halation=halation, glow=glow, grain=grain, vignette=vignette),
+        ratio=ratio,
     ).clamped()

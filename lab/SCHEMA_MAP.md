@@ -142,3 +142,16 @@ Empirically verified directly on rendered `1920x1080` frames from **DaVinci Reso
 | Color Slice UI `Hue` (`2248148486.f4`, negated on wire) | `+UI Hue` shifts Magenta toward Blue | **Opposite** to polar OkLCh angle (`-delta_h_deg`) |
 | Color Slice `Density` (`2248148486.f2`) | `+Density` deepens / darkens luma | `-OkLab L` (richer/deeper) |
 | Native `SKIN` node (`MANAGED_ORDER` post-`COLOR`) | Reuses verified Color Slice 7-band payload with band `1` (`Skin`) active and bands `0,2..6` neutral | Round-trip verified via `ApplyGradeFromDRX` + ColorSlice UI icon + `ExportStills("drx")` readback |
+
+---
+
+## 9. Verified v1.2 Schemas (ColorSlice `Center`, `LOOK`, Grain Presets & `RATIO`)
+
+Empirically captured and round-trip verified on **DaVinci Resolve Studio `20.3.2.9`** via `lab/capture_v12_schemas.py`:
+
+| Feature / Node | Identifier / Param ID | `resolvefxVersion` / Wire Format | Verified Keys & Empirical Proof |
+| --- | --- | --- | --- |
+| Color Slice `Center` | Param `2248148487` (`node.f9.f1.f6.f2.f3[*]`) | `entry.f2.f12.f1` = 28-byte packed `<7f` (`Red, Skin, Yellow, Green, Cyan, Blue, Magenta`) | Round-trip verified `[+0.20, 0, 0, 0, 0, -0.15, 0]` exact float readback + live frame delta `0.00035` vs `Center=0`; omitted when all `0.0`. |
+| `LOOK` (Film Look Creator) | `com.blackmagicdesign.resolvefx.filmlook` | `"1.4"`, Flags `(0, 0)` | `globalPreset` (`str`: `"GlobalPresetCleanSlate"` / `"GlobalPresetCustom"`), `colourBlend` (`f64`), `effectsBlend` (`f64`), `filmLookCore` (`str`: `CoreLookCinematic`, `CoreLookRochester`, `CoreLookAkasaka`, `CoreLookElated`, `CoreLookVintage`), `filmLookBlend` (`f64`), `colorBleachBypass` (`f64` `[0,1]`), `colorFade` (`f64` `[0,1]`), `colorHighlights` (`f64` `[0,1]`), `colorPostSat` (`f64` `[0,3]`), `colorRichness` (`f64` `[0,3]`), `colorContrast2` (`f64`), `colorSourceTint` (`f64`), `splitIsEnable` (`varint`), `splitToneMode` (`str`), `splitIsProtectNeutrals` (`varint`), `splitAmount` (`f64`), `splitAngle` (`f64` `[0,360]`), `splitPivot` (`f64` `[0,1]`), `flickerIsEnable` (`varint`), `flickerAmount` (`f64`), `flickerRate` (`f64`), `gateWeaveIsEnable` (`varint`), `gateWeaveAmount` (`f64`), `gateWeaveRate` (`f64`); disable overlapping FX (`vignetteIsEnable=0`, `halationIsEnable=0`, `bloomIsEnable=0`, `grainIsEnable=0`, `filmGateIsEnable=0`). |
+| `GRAIN` Stock Presets | `com.blackmagicdesign.resolvefx.filmgrain` | `"3.2"`, Flags `(0, 0)` | `filmGrainPresets` (`str`): `GRAIN_PRE_CUSTOM`, `GRAIN_PRE_8MM_50D`, `GRAIN_PRE_8MM_250D`, `GRAIN_PRE_8MM_500T`, `GRAIN_PRE_16MM_50D`, `GRAIN_PRE_16MM_250D`, `GRAIN_PRE_16MM_500T`, `GRAIN_PRE_16MM_Reversal`, `GRAIN_PRE_35MM_200T`, `GRAIN_PRE_35MM_400T`, `GRAIN_PRE_35MM_ReversalBW`. Verified live round-trip & grain delta (`0.00151`). |
+| `RATIO` (Aspect Matte) | `com.blackmagicdesign.resolvefx.transform` | `"1.4"`, Flags `(0, 0)` | `isCrop` (`varint` `1`), `cropT` (`f64`), `cropB` (`f64`), `cropL` (`f64`), `cropR` (`f64`), `edgeSoftness` (`f64`). Verified pixel-exact pure black bars (`0.00` top/bottom, `110.29` center) for `2.39:1` (`cropT=cropB=0.1281`). |
