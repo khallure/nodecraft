@@ -1,0 +1,23 @@
+# Normalize text line endings cleanly across Windows, macOS, and Linux
+* text=auto
+
+# Shell scripts MUST use LF line endings for macOS/Linux execution
+*.sh text eol=lf
+
+# Windows batch scripts MUST use CRLF line endings
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Source, docs, and config files
+*.py text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.txt text eol=lf
+*.json text eol=lf
+
+# Binary media assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary

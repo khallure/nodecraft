@@ -15,6 +15,7 @@ from typing import Sequence
 
 from PySide6 import QtCore, QtWidgets
 
+from nodecraft import __version__
 from nodecraft.engine.presets import PresetStore
 from nodecraft.engine.resolve_bridge import ResolveBridge
 from nodecraft.ui.main_window import NodecraftMainWindow
@@ -24,7 +25,15 @@ def launch(argv: Sequence[str] | None = None) -> int:
     """Start the Nodecraft PySide6 application."""
     parser = argparse.ArgumentParser(
         prog="nodecraft",
-        description="Nodecraft — Adaptive Native Node Grading Panel for DaVinci Resolve Studio",
+        description=(
+            f"Nodecraft v{__version__} — Adaptive Native Node Grading Panel "
+            "for DaVinci Resolve Studio"
+        ),
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"nodecraft v{__version__}",
     )
     parser.add_argument(
         "--offline",
