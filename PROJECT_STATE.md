@@ -4,7 +4,7 @@
 
 ## 1. Project Identity
 - **Name:** Nodecraft (`nodecraft`)
-- **Version / Status:** `v1.1.0` (**Tahap 0–4 COMPLETE** — Packaging, Cross-Platform Installers, Release Screenshots & Local Release Ready)
+- **Version / Status:** `v1.1.0` (**Tahap 0–4 COMPLETE** — Live on GitHub: `https://github.com/khallure/nodecraft`, tag `v1.1.0`)
 - **Target Host:** DaVinci Resolve Studio `20.3.2+` (Windows & macOS; Free edition and Mac App Store sandboxed builds unsupported due to Resolve Scripting API restrictions)
 - **Goal:** Personal daily color-grading accelerator + clean open-source GitHub release for fellow colorists.
 
@@ -59,7 +59,7 @@
 - **Tahap 3 — Offline Reference Color Matcher & Utilities (v1.1)** (`✅ DONE`)
 - **Tahap 4 — Packaging, Cross-Platform Installers & GitHub Release (`v1.1.0`)** (`✅ DONE`)
   - Built PEP 621 `pyproject.toml`, `requirements.txt`, MIT `LICENSE`, `CHANGELOG.md`, `.gitattributes`, thin detached `installer/Nodecraft.py` Resolve shim (Python 3.6+ compatible, strips conflicting Resolve `PYTHONHOME`/`QT_PLUGIN_PATH`, spawns windowless `pythonw.exe` on Windows / `python3` on POSIX), 1-click Windows/macOS/Linux installers & preset-preserving uninstallers, 4 studio release screenshots in `docs/screenshots/`, polished `README.md`, and `9` packaging/launcher unit tests (`35/35` passing).
-- **Post-v1.1 Release / GitHub Publish** (`🚀 Siap push begitu user memberikan URL remote GitHub`)
+- **GitHub Release (`v1.1.0`)** (`✅ PUSHED` — `origin/main` & tag `v1.1.0` live at `https://github.com/khallure/nodecraft`)
 
 ## 6. Tahap 4 Verification Gate Summary
 - [x] **Gate A (Packaging & Entrypoints):** Editable install (`pip install --no-deps -e .`) succeeded cleanly in locked CPython `3.14.8` `.venv` without modifying `PySide6`/`numpy`/`Pillow`; `nodecraft.exe --help`, `nodecraft.exe --version`, and `python -m nodecraft --help` all exit `0` reporting `v1.1.0`; `lab/runtime_check.py` connects cleanly to Resolve `20.3.2.9`.

@@ -38,6 +38,12 @@ dependencies = [
   "Pillow>=11.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/khallure/nodecraft"
+Repository = "https://github.com/khallure/nodecraft"
+Issues = "https://github.com/khallure/nodecraft/issues"
+Changelog = "https://github.com/khallure/nodecraft/blob/main/CHANGELOG.md"
+
 [project.scripts]
 nodecraft = "nodecraft.app:main"
 

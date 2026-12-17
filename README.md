@@ -97,7 +97,12 @@ Rec.709 (skip `CST IN`) plus 15 round-trip verified LOG transforms:
 
 ## 1-Click Installation
 
-Clone or download this repository, then run the installer for your OS. No administrator or `sudo` privileges are required—the installer creates a self-contained `.venv` in the repo and registers a detached launcher shim in your user-scoped Resolve Utility Scripts folder.
+Clone this repository and run the installer for your OS. No administrator or `sudo` privileges are required—the installer creates a self-contained `.venv` in the repo and registers a detached launcher shim in your user-scoped Resolve Utility Scripts folder.
+
+```bash
+git clone https://github.com/khallure/nodecraft.git
+cd nodecraft
+```
 
 ### Windows
 Double-click `installer\install.bat` or run from Command Prompt / PowerShell:
