@@ -38,6 +38,12 @@ def launch(argv: Sequence[str] | None = None) -> int:
         help="Override JSON preset storage directory",
     )
     parser.add_argument(
+        "--tab",
+        choices=("grade", "match"),
+        default="grade",
+        help="Initial active panel tab (default: grade)",
+    )
+    parser.add_argument(
         "--capture-panel",
         type=Path,
         default=None,
@@ -63,6 +69,8 @@ def launch(argv: Sequence[str] | None = None) -> int:
         preset_store=store,
         connect_on_start=not args.offline,
     )
+    if args.tab == "match":
+        window.set_active_tab(1)
     window.show()
 
     if args.capture_panel is not None:

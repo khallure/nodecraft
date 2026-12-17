@@ -1,10 +1,11 @@
-"""Main floating PySide6 panel for Nodecraft v1.0 (100% Native Resolve Nodes)."""
+"""Main floating PySide6 panel for Nodecraft v1.1 (100% Native Resolve Nodes)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Callable
 
+from PIL import Image
 from PySide6 import QtCore, QtWidgets
 
 from nodecraft import __version__
@@ -24,6 +25,7 @@ from nodecraft.engine.state import (
     ColorSliceBandState,
     GradeState,
 )
+from nodecraft.ui.match_panel import MatchToolsPanel
 from nodecraft.ui.theme import NODECRAFT_QSS, SLICE_ACCENT_COLORS
 from nodecraft.ui.widgets import (
     ChevronComboBox,
@@ -52,6 +54,7 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self._active_slice = COLOR_SLICE_ORDER[0]
         self._existing_managed: set[str] = set()
         self._syncing_ui = False
+        self._bypass_active = False
 
         self.setWindowTitle("Nodecraft — Native Node Grading")
         self.setMinimumWidth(372)
@@ -136,12 +139,23 @@ class NodecraftMainWindow(QtWidgets.QWidget):
 
         clip_top = QtWidgets.QHBoxLayout()
         clip_top.setContentsMargins(0, 0, 0, 0)
+        clip_top.setSpacing(5)
         self.clip_label = QtWidgets.QLabel("Clip: —")
         self.clip_label.setObjectName("ClipName")
+
+        self.bypass_btn = QtWidgets.QPushButton("B/A")
+        self.bypass_btn.setObjectName("BypassBtn")
+        self.bypass_btn.setCheckable(True)
+        self.bypass_btn.setToolTip(
+            "Instant Before / After bypass across Nodecraft nodes only (preserves manual user nodes)"
+        )
+        self.bypass_btn.toggled.connect(self._on_bypass_toggled)
+
         self.read_clip_btn = QtWidgets.QPushButton("Sync from Clip")
         self.read_clip_btn.setToolTip("Read existing Nodecraft node settings from active clip")
         self.read_clip_btn.clicked.connect(lambda: self.refresh_clip(hydrate_from_drx=True))
         clip_top.addWidget(self.clip_label, 1)
+        clip_top.addWidget(self.bypass_btn)
         clip_top.addWidget(self.read_clip_btn)
         clip_lay.addLayout(clip_top)
 
@@ -151,7 +165,43 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         clip_wrap_lay.addWidget(clip_card)
         root.addWidget(clip_wrap)
 
-        # Scrollable Sections Area
+        # Clean Segmented Tab Switcher (Grade | Match & Tools)
+        tab_wrap = QtWidgets.QWidget()
+        tab_wrap_lay = QtWidgets.QVBoxLayout(tab_wrap)
+        tab_wrap_lay.setContentsMargins(10, 2, 10, 4)
+        tab_wrap_lay.setSpacing(0)
+
+        tab_bar = QtWidgets.QFrame()
+        tab_bar.setObjectName("TabBar")
+        tab_lay = QtWidgets.QHBoxLayout(tab_bar)
+        tab_lay.setContentsMargins(3, 3, 3, 3)
+        tab_lay.setSpacing(3)
+
+        self.tab_group = QtWidgets.QButtonGroup(self)
+        self.tab_group.setExclusive(True)
+
+        self.grade_tab_btn = QtWidgets.QPushButton("Grade")
+        self.grade_tab_btn.setObjectName("TabBtn")
+        self.grade_tab_btn.setCheckable(True)
+        self.grade_tab_btn.setChecked(True)
+        self.grade_tab_btn.clicked.connect(lambda: self.set_active_tab(0))
+
+        self.match_tab_btn = QtWidgets.QPushButton("Match && Tools")
+        self.match_tab_btn.setObjectName("TabBtn")
+        self.match_tab_btn.setCheckable(True)
+        self.match_tab_btn.clicked.connect(lambda: self.set_active_tab(1))
+
+        self.tab_group.addButton(self.grade_tab_btn)
+        self.tab_group.addButton(self.match_tab_btn)
+        tab_lay.addWidget(self.grade_tab_btn, 1)
+        tab_lay.addWidget(self.match_tab_btn, 1)
+        tab_wrap_lay.addWidget(tab_bar)
+        root.addWidget(tab_wrap)
+
+        # Stacked Tab Pages (0: Grade, 1: Match & Tools)
+        self.tab_stack = QtWidgets.QStackedWidget()
+
+        # Page 0: Scrollable Grade Sections Area
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -169,7 +219,22 @@ class NodecraftMainWindow(QtWidgets.QWidget):
 
         self.sections_lay.addStretch(1)
         scroll.setWidget(content)
-        root.addWidget(scroll, 1)
+        self.tab_stack.addWidget(scroll)
+
+        # Page 1: Offline Reference Matcher, 8-Color Palette & Before/After Split
+        self.match_panel = MatchToolsPanel(
+            grab_source_cb=self._grab_source_frame_for_match,
+            grab_live_frame_cb=self._grab_live_frame_for_palette,
+            grab_before_after_cb=self._grab_before_after_for_split,
+            get_color_mgmt_cb=lambda: self.state.color_management.clamped(),
+        )
+        self.match_panel.apply_match_requested.connect(self._on_apply_matched_state)
+        self.match_panel.status_message.connect(
+            lambda msg, is_err: self._set_status(msg, error=is_err)
+        )
+        self.tab_stack.addWidget(self.match_panel)
+
+        root.addWidget(self.tab_stack, 1)
 
         # Sticky Footer Status Bar
         footer = QtWidgets.QFrame()
@@ -388,6 +453,51 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         self.slice_den_slider.value_changed.connect(self._on_slice_den_changed)
         self.slice_den_slider.committed.connect(lambda _v: self._flush_drx_now())
         lay.addWidget(self.slice_den_slider)
+
+        # Dedicated native SKIN protection sub-module (Color Slice Skin band node)
+        skin_box, self.skin_check, skin_body = self._make_fx_submodule(
+            "Skin Protection (SKIN Node)",
+            "Post-Color",
+            self._on_skin_toggled,
+        )
+        self.skin_hue_slider = ParameterSlider(
+            "Skin Hue",
+            minimum=-0.5,
+            maximum=0.5,
+            default=0.0,
+            scale=200,
+            fmt=lambda v: f"{v:+.3f}" if abs(v) > 1e-4 else "0.000",
+        )
+        self.skin_hue_slider.value_changed.connect(lambda _v: self._on_skin_param())
+        self.skin_hue_slider.committed.connect(lambda _v: self._flush_drx_now())
+
+        self.skin_sat_slider = ParameterSlider(
+            "Skin Saturation",
+            minimum=0.0,
+            maximum=2.0,
+            default=1.0,
+            scale=100,
+            fmt=lambda v: f"{v:.2f}",
+        )
+        self.skin_sat_slider.value_changed.connect(lambda _v: self._on_skin_param())
+        self.skin_sat_slider.committed.connect(lambda _v: self._flush_drx_now())
+
+        self.skin_den_slider = ParameterSlider(
+            "Skin Density",
+            minimum=-1.0,
+            maximum=1.0,
+            default=0.0,
+            scale=100,
+            fmt=lambda v: f"{v:+.2f}" if abs(v) > 1e-4 else "0.00",
+        )
+        self.skin_den_slider.value_changed.connect(lambda _v: self._on_skin_param())
+        self.skin_den_slider.committed.connect(lambda _v: self._flush_drx_now())
+
+        for s in (self.skin_hue_slider, self.skin_sat_slider, self.skin_den_slider):
+            skin_body.addWidget(s)
+        self._skin_body_widget = skin_body.parentWidget()
+        self._skin_body_widget.setVisible(False)
+        lay.addWidget(skin_box)
 
         self._update_slice_controls_enabled(False)
         self.sections_lay.addWidget(sec)
@@ -638,6 +748,12 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             self._update_slice_controls_enabled(s.color_slice.enabled)
             self._load_active_slice_into_sliders()
 
+            self.skin_check.setChecked(s.skin.enabled)
+            self._skin_body_widget.setVisible(s.skin.enabled)
+            self.skin_hue_slider.set_value_silently(s.skin.hue)
+            self.skin_sat_slider.set_value_silently(s.skin.sat)
+            self.skin_den_slider.set_value_silently(s.skin.density)
+
             self.bw_check.setChecked(s.bw.enabled)
 
             self.hal_check.setChecked(s.film.halation.enabled)
@@ -693,6 +809,48 @@ class NodecraftMainWindow(QtWidgets.QWidget):
     # Resolve Sync Actions
     # ------------------------------------------------------------------
 
+    def set_active_tab(self, index: int) -> None:
+        """Switch between `0 = Grade` and `1 = Match & Tools` tabs cleanly."""
+        idx = 1 if int(index) == 1 else 0
+        self.tab_stack.setCurrentIndex(idx)
+        self.grade_tab_btn.setChecked(idx == 0)
+        self.match_tab_btn.setChecked(idx == 1)
+
+    def _set_bypass_ui_silently(self, bypassed: bool) -> None:
+        self._bypass_active = bool(bypassed)
+        prev = self._syncing_ui
+        self._syncing_ui = True
+        try:
+            self.bypass_btn.setChecked(self._bypass_active)
+            self.bypass_btn.setText("Before" if self._bypass_active else "B/A")
+        finally:
+            self._syncing_ui = prev
+
+    def _on_bypass_toggled(self, checked: bool) -> None:
+        if self._syncing_ui:
+            return
+        try:
+            snap, affected = self.bridge.set_nodecraft_bypass(
+                bool(checked),
+                restore_enabled_map=self.state.managed_enabled_map(),
+            )
+            self._apply_snapshot_to_ui(snap)
+            if not affected:
+                self._set_bypass_ui_silently(False)
+                self._set_status("No Nodecraft nodes on clip yet to bypass.")
+                return
+            self._bypass_active = bool(checked)
+            self.bypass_btn.setText("Before" if checked else "B/A")
+            if checked:
+                self._set_status(
+                    f"BEFORE — bypassed {len(affected)} Nodecraft nodes (user nodes preserved)."
+                )
+            else:
+                self._set_status(f"AFTER — restored {len(affected)} Nodecraft nodes.")
+        except Exception as exc:
+            self._set_bypass_ui_silently(False)
+            self._set_status(str(exc), error=True)
+
     def _on_pin_toggled(self, pinned: bool) -> None:
         flags = self.windowFlags()
         if pinned:
@@ -740,6 +898,8 @@ class NodecraftMainWindow(QtWidgets.QWidget):
         if self._drx_timer.isActive():
             self._drx_timer.stop()
         try:
+            if self._bypass_active:
+                self._set_bypass_ui_silently(False)
             snap = self.bridge.apply_state(
                 self.state,
                 preserve_disabled_labels=self._disabled_managed_to_preserve(),
@@ -753,13 +913,14 @@ class NodecraftMainWindow(QtWidgets.QWidget):
 
     def _disabled_managed_to_preserve(self) -> set[str]:
         """Keep already-created toggleable nodes in graph when bypassed for instant toggling."""
-        toggleable = {"COLOR", "BW", "HALATION", "GLOW", "GRAIN", "VIGNETTE"}
+        toggleable = {"COLOR", "SKIN", "BW", "HALATION", "GLOW", "GRAIN", "VIGNETTE"}
         return self._existing_managed & toggleable
 
     def reset_nodecraft(self) -> None:
         if self._drx_timer.isActive():
             self._drx_timer.stop()
         try:
+            self._set_bypass_ui_silently(False)
             snap = self.bridge.reset_nodecraft()
             self._apply_snapshot_to_ui(snap)
             self.apply_state_to_ui(GradeState())
@@ -892,6 +1053,21 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             return
         self.state.color_slice.band(self._active_slice).density = val
         self._refresh_slice_pill_dots()
+        self._schedule_drx_sync()
+
+    def _on_skin_toggled(self, checked: bool) -> None:
+        self._skin_body_widget.setVisible(checked)
+        if self._syncing_ui:
+            return
+        self.state.skin.enabled = bool(checked)
+        self._toggle_native_module("SKIN", checked)
+
+    def _on_skin_param(self) -> None:
+        if self._syncing_ui:
+            return
+        self.state.skin.hue = self.skin_hue_slider.value()
+        self.state.skin.sat = self.skin_sat_slider.value()
+        self.state.skin.density = self.skin_den_slider.value()
         self._schedule_drx_sync()
 
     def _on_bw_toggled(self, checked: bool) -> None:
@@ -1055,3 +1231,40 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             self._set_status(f"Exported JPEG still: {saved.name} ({kb:.1f} KB)")
         except Exception as exc:
             self._set_status(str(exc), error=True)
+
+    # ------------------------------------------------------------------
+    # Match & Tools Bridge Callbacks
+    # ------------------------------------------------------------------
+
+    def _grab_source_frame_for_match(self) -> tuple[Image.Image, str]:
+        snap, img = self.bridge.capture_source_frame_for_matching(
+            bypass_existing_nodecraft=True,
+            restore_enabled_map=self.state.managed_enabled_map(),
+        )
+        self._apply_snapshot_to_ui(snap)
+        return img, snap.clip_name
+
+    def _grab_live_frame_for_palette(self) -> tuple[Image.Image, str]:
+        snap, img = self.bridge.capture_current_frame_image()
+        self._apply_snapshot_to_ui(snap)
+        return img, snap.clip_name
+
+    def _grab_before_after_for_split(self) -> tuple[Image.Image, Image.Image, str]:
+        if self._bypass_active:
+            # Ensure we capture AFTER with Nodecraft enabled before running B/A capture
+            self.bridge.set_nodecraft_bypass(
+                False,
+                restore_enabled_map=self.state.managed_enabled_map(),
+            )
+            self._set_bypass_ui_silently(False)
+        snap, before_img, after_img = self.bridge.capture_before_after_frames(
+            restore_enabled_map=self.state.managed_enabled_map(),
+        )
+        self._apply_snapshot_to_ui(snap)
+        return before_img, after_img, snap.clip_name
+
+    def _on_apply_matched_state(self, matched_state: object) -> None:
+        if not isinstance(matched_state, GradeState):
+            return
+        self.apply_state_to_ui(matched_state)
+        self._flush_drx_now()

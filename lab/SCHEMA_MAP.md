@@ -127,3 +127,18 @@ Entries sorted ascending by `meta_id`:
 1. `GalleryStillAlbum.ExportStills([still], folderPath, prefix, "drx")` silently returns `False` if Resolve's **Gallery** UI panel is collapsed, and benefits from `~0.25-0.5s` settle after `Timeline.GrabStill()`.
 2. `TimelineItem.SetCDL(...)` requires **all 5 keys** (`NodeIndex`, `Slope`, `Offset`, `Power`, `Saturation`); omitting `Offset`, `Power`, or `Saturation` causes Resolve to return `False`.
 3. Every native node created/updated by `lab/drx_proto.py` (`USER_MANUAL` preserved + `BASE`, `TONE`, `BW`, `CST OUT`) passed `ApplyGradeFromDRX`, Resolve Color Page live UI/Inspector checks, `SetCDL`, and `SetNodeEnabled`.
+4. **Live Frame Capture & Bypass (`ExportCurrentFrameAsStill` + `SetNodeEnabled`):** Verified in Resolve `20.3.2.9` that bypassing Nodecraft nodes via `Graph.SetNodeEnabled(idx, False)` settles within `~0.15–0.18s` so `Project.ExportCurrentFrameAsStill` captures pixel-exact Before/After frames (`0.00000` residual vs ungraded clip). Note: `Timeline.GetCurrentClipThumbnailImage()` can return `None` in some single-clip Color Page states, so `ExportCurrentFrameAsStill` is the primary capture path.
+
+---
+
+## 8. Verified Color-Science Transfer Signs & Native `SKIN` Node (Tahap 3)
+
+Empirically verified directly on rendered `1920x1080` frames from **DaVinci Resolve Studio `20.3.2.9`**:
+
+| Control | Verified Resolve Direction | Perceptual OkLab / OkLCh Mapping |
+| --- | --- | --- |
+| `BASE` WB Temp (`2248147221`) | `+Temp` warms (raises R relative to B) | `+OkLab b` (yellow-warm) |
+| `BASE` WB Tint (`2248147222`) | `+Tint` adds magenta (raises R+B, lowers G) | `+OkLab a` (magenta-red) |
+| Color Slice UI `Hue` (`2248148486.f4`, negated on wire) | `+UI Hue` shifts Magenta toward Blue | **Opposite** to polar OkLCh angle (`-delta_h_deg`) |
+| Color Slice `Density` (`2248148486.f2`) | `+Density` deepens / darkens luma | `-OkLab L` (richer/deeper) |
+| Native `SKIN` node (`MANAGED_ORDER` post-`COLOR`) | Reuses verified Color Slice 7-band payload with band `1` (`Skin`) active and bands `0,2..6` neutral | Round-trip verified via `ApplyGradeFromDRX` + ColorSlice UI icon + `ExportStills("drx")` readback |

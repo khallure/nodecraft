@@ -41,6 +41,7 @@ from nodecraft.engine.drx_engine import (
     PARAM_SLOPE_R,
     PARAM_TEMP,
     PARAM_TINT,
+    ColorSliceBandValues,
     NodeSpec,
     make_cst_spec,
     make_film_grain_spec,
@@ -67,6 +68,7 @@ from nodecraft.engine.state import (
     GradeState,
     GrainState,
     HalationState,
+    SkinState,
     ToneState,
     VignetteState,
 )
@@ -121,6 +123,21 @@ def build_color_slice_spec(color_slice: ColorSliceState) -> NodeSpec:
         label="COLOR",
         enabled=cs.enabled,
         slice_params={PARAM_COLOR_SLICE_SAT: cs.band_values_tuple()},
+        color_slice_active=True,
+    )
+
+
+def build_skin_spec(skin: SkinState) -> NodeSpec:
+    """Build native `SKIN` protection node using verified Color Slice Skin band."""
+    sk = skin.clamped()
+    bands = tuple(
+        sk.to_band_values() if name == "Skin" else ColorSliceBandValues()
+        for name in COLOR_SLICE_ORDER
+    )
+    return NodeSpec(
+        label="SKIN",
+        enabled=sk.enabled,
+        slice_params={PARAM_COLOR_SLICE_SAT: bands},
         color_slice_active=True,
     )
 
@@ -183,6 +200,10 @@ def plan_node_specs(
     # 4. COLOR (Color Slice 7-band Hue/Sat/Density)
     if s.color_slice.enabled or "COLOR" in keep_off:
         specs.append(build_color_slice_spec(s.color_slice))
+
+    # 4b. SKIN (Dedicated native Color Slice Skin-band protection)
+    if s.skin.enabled or "SKIN" in keep_off:
+        specs.append(build_skin_spec(s.skin))
 
     # 5. BW (RGB Mixer Monochrome)
     if s.bw.enabled or "BW" in keep_off:
@@ -321,6 +342,18 @@ def state_from_drx(drx_xml: str) -> GradeState:
                 for idx, name in enumerate(COLOR_SLICE_ORDER)
             }
 
+    skin = SkinState()
+    n_skin = by_label.get("SKIN")
+    if n_skin:
+        skin.enabled = bool(n_skin.get("enabled", True))
+        raw_skin_bands = n_skin.get("color_slice_bands")
+        skin_idx = COLOR_SLICE_ORDER.index("Skin")
+        if isinstance(raw_skin_bands, list) and len(raw_skin_bands) > skin_idx:
+            sb = raw_skin_bands[skin_idx]
+            skin.hue = float(sb.get("hue", 0.0))
+            skin.sat = float(sb.get("sat", 1.0))
+            skin.density = float(sb.get("density", 0.0))
+
     bw = BwState()
     n_bw = by_label.get("BW")
     if n_bw:
@@ -379,6 +412,7 @@ def state_from_drx(drx_xml: str) -> GradeState:
         base=base,
         tone=tone,
         color_slice=color_slice,
+        skin=skin,
         bw=bw,
         film=FilmFxState(halation=halation, glow=glow, grain=grain, vignette=vignette),
     ).clamped()

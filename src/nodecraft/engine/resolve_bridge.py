@@ -456,3 +456,96 @@ class ResolveBridge:
                 f"Resolve reported success but no non-empty JPEG was written at '{target}'."
             )
         return target
+
+    def capture_current_frame_image(self) -> tuple[ClipSnapshot, Any]:
+        """Capture the active Color Page frame into an RGB `PIL.Image` and clean up temp file."""
+        from PIL import Image
+
+        snapshot = self.inspect_clip()
+        with tempfile.TemporaryDirectory(prefix="nodecraft_frame_") as tmp:
+            jpg_path = self.export_current_frame_jpeg(Path(tmp) / "live_frame.jpg")
+            with Image.open(jpg_path) as img:
+                rgb = img.convert("RGB")
+                rgb.load()
+        return snapshot, rgb
+
+    def set_nodecraft_bypass(
+        self,
+        bypass: bool,
+        *,
+        restore_enabled_map: dict[str, bool] | None = None,
+    ) -> tuple[ClipSnapshot, list[str]]:
+        """Instantly toggle bypass across ONLY Nodecraft-managed nodes via `SetNodeEnabled`.
+
+        Manual user nodes are strictly never touched.
+        """
+        snapshot = self.inspect_clip()
+        managed = [n for n in snapshot.nodes if n.is_managed]
+        if not managed:
+            return snapshot, []
+
+        _proj, _tl, _item, graph = self.get_active_handles()
+        affected: list[str] = []
+        for node in managed:
+            desired = False if bypass else bool(
+                restore_enabled_map.get(node.label, True) if restore_enabled_map else True
+            )
+            if not graph.SetNodeEnabled(node.index, desired):
+                raise ResolveOperationError(
+                    f"SetNodeEnabled({node.index}, {desired}) failed for '{node.label}'."
+                )
+            affected.append(node.label)
+        return snapshot, affected
+
+    def capture_before_after_frames(
+        self,
+        *,
+        restore_enabled_map: dict[str, bool] | None = None,
+        settle_s: float = 0.18,
+    ) -> tuple[ClipSnapshot, Any, Any]:
+        """Capture `(snapshot, before_pil, after_pil)` from the live Color Page clip.
+
+        Temporarily bypasses ONLY Nodecraft-managed nodes via flicker-free
+        `SetNodeEnabled` to capture the clean `before` frame, then restores
+        all Nodecraft node states cleanly inside `finally`.
+        """
+        snapshot, after_img = self.capture_current_frame_image()
+        if not snapshot.managed_labels:
+            return snapshot, after_img.copy(), after_img
+
+        self.set_nodecraft_bypass(True)
+        try:
+            if settle_s > 0:
+                time.sleep(settle_s)
+            _snap2, before_img = self.capture_current_frame_image()
+        finally:
+            self.set_nodecraft_bypass(False, restore_enabled_map=restore_enabled_map)
+            if settle_s > 0:
+                time.sleep(min(0.10, settle_s))
+        return snapshot, before_img, after_img
+
+    def capture_source_frame_for_matching(
+        self,
+        *,
+        bypass_existing_nodecraft: bool = True,
+        restore_enabled_map: dict[str, bool] | None = None,
+        settle_s: float = 0.18,
+    ) -> tuple[ClipSnapshot, Any]:
+        """Capture the active clip frame for Reference Matching.
+
+        When `bypass_existing_nodecraft=True` and Nodecraft nodes already exist,
+        captures the pre-Nodecraft frame (keeping manual user nodes active) so
+        re-matching a new reference still never compounds on top of a prior match.
+        """
+        snapshot = self.inspect_clip()
+        if not bypass_existing_nodecraft or not snapshot.managed_labels:
+            return self.capture_current_frame_image()
+
+        self.set_nodecraft_bypass(True)
+        try:
+            if settle_s > 0:
+                time.sleep(settle_s)
+            _snap2, src_img = self.capture_current_frame_image()
+        finally:
+            self.set_nodecraft_bypass(False, restore_enabled_map=restore_enabled_map)
+        return snapshot, src_img

@@ -324,4 +324,71 @@ QCheckBox::indicator:checked {
     background: #4a82c9;
     border-color: #5b93db;
 }
+
+QFrame#TabBar {
+    background-color: #16161a;
+    border: 1px solid #2c2c34;
+    border-radius: 5px;
+}
+QPushButton#TabBtn {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 5px 10px;
+    color: #9a9aa6;
+    font-size: 11px;
+    font-weight: 600;
+}
+QPushButton#TabBtn:hover {
+    color: #e4e4ec;
+    background-color: #232329;
+}
+QPushButton#TabBtn:checked {
+    background-color: #273852;
+    border: 1px solid #416799;
+    color: #eef4fc;
+}
+
+QPushButton#BypassBtn {
+    background-color: #25252c;
+    border: 1px solid #383844;
+    border-radius: 4px;
+    padding: 4px 8px;
+    color: #cfcfe0;
+    font-size: 11px;
+    font-weight: 600;
+}
+QPushButton#BypassBtn:hover {
+    background-color: #30303a;
+    border-color: #4d4d5c;
+}
+QPushButton#BypassBtn:checked {
+    background-color: #4a351f;
+    border: 1px solid #c48a47;
+    color: #ffe2bd;
+}
+
+QFrame#ThumbFrame {
+    background-color: #141418;
+    border: 1px solid #2e2e37;
+    border-radius: 5px;
+}
+QFrame#DiagBox {
+    background-color: #18181d;
+    border: 1px solid #2c2c35;
+    border-radius: 5px;
+}
+QPushButton#SwatchTile {
+    border: 1px solid #353540;
+    border-radius: 4px;
+    padding: 0px;
+}
+QPushButton#SwatchTile:hover {
+    border: 1px solid #d4d4e0;
+}
+QLabel#SwatchHex {
+    color: #b8b8c4;
+    font-size: 9px;
+    font-weight: 600;
+}
 """

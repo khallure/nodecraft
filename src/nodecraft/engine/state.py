@@ -1,7 +1,7 @@
 """Typed grading state, clamped ranges, and neutral defaults for Nodecraft.
 
 Represents every verified Resolve 20.3.2+ parameter controllable in Nodecraft
-v1.0 cleanly in memory and serializes losslessly to/from JSON preset files.
+cleanly in memory and serializes losslessly to/from JSON preset files.
 """
 
 from __future__ import annotations
@@ -248,6 +248,57 @@ class ColorSliceState:
 
 
 @dataclass
+class SkinState:
+    """Native `SKIN` node (dedicated Resolve Color Slice Skin-band protection)."""
+
+    enabled: bool = False
+    hue: float = 0.0      # -0.50 .. +0.50 (Resolve UI sign)
+    sat: float = 1.0      #  0.00 ..  2.00
+    density: float = 0.0  # -1.00 .. +1.00
+
+    def clamped(self) -> SkinState:
+        return SkinState(
+            enabled=bool(self.enabled),
+            hue=round(_clamp(self.hue, -0.5, 0.5), 4),
+            sat=round(_clamp(self.sat, 0.0, 2.0), 4),
+            density=round(_clamp(self.density, -1.0, 1.0), 4),
+        )
+
+    def is_non_neutral(self) -> bool:
+        return (
+            not _is_close(self.hue, 0.0)
+            or not _is_close(self.sat, 1.0)
+            or not _is_close(self.density, 0.0)
+        )
+
+    def is_active(self) -> bool:
+        return self.enabled
+
+    def to_band_values(self) -> ColorSliceBandValues:
+        c = self.clamped()
+        return ColorSliceBandValues(sat=c.sat, density=c.density, hue=c.hue)
+
+    def to_dict(self) -> dict[str, Any]:
+        c = self.clamped()
+        return {
+            "enabled": c.enabled,
+            "hue": c.hue,
+            "sat": c.sat,
+            "density": c.density,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> SkinState:
+        d = data or {}
+        return cls(
+            enabled=bool(d.get("enabled", False)),
+            hue=float(d.get("hue", 0.0)),
+            sat=float(d.get("sat", 1.0)),
+            density=float(d.get("density", 0.0)),
+        ).clamped()
+
+
+@dataclass
 class BwState:
     """Native `BW` node (RGB Mixer Monochrome)."""
 
@@ -476,6 +527,7 @@ class GradeState:
     base: BaseState = field(default_factory=BaseState)
     tone: ToneState = field(default_factory=ToneState)
     color_slice: ColorSliceState = field(default_factory=ColorSliceState)
+    skin: SkinState = field(default_factory=SkinState)
     bw: BwState = field(default_factory=BwState)
     film: FilmFxState = field(default_factory=FilmFxState)
 
@@ -485,6 +537,7 @@ class GradeState:
             base=self.base.clamped(),
             tone=self.tone.clamped(),
             color_slice=self.color_slice.clamped(),
+            skin=self.skin.clamped(),
             bw=self.bw.clamped(),
             film=self.film.clamped(),
         )
@@ -495,9 +548,27 @@ class GradeState:
             or self.base.is_active()
             or self.tone.is_active()
             or self.color_slice.is_active()
+            or self.skin.is_active()
             or self.bw.is_active()
             or self.film.is_active()
         )
+
+    def managed_enabled_map(self) -> dict[str, bool]:
+        """Return desired Resolve `SetNodeEnabled` state per Nodecraft node label."""
+        c = self.clamped()
+        return {
+            "CST IN": c.color_management.needs_cst_in(),
+            "BASE": True,
+            "TONE": True,
+            "COLOR": c.color_slice.enabled,
+            "SKIN": c.skin.enabled,
+            "BW": c.bw.enabled,
+            "HALATION": c.film.halation.enabled,
+            "GLOW": c.film.glow.enabled,
+            "CST OUT": c.color_management.output_cst_enabled,
+            "GRAIN": c.film.grain.enabled,
+            "VIGNETTE": c.film.vignette.enabled,
+        }
 
     def to_dict(self) -> dict[str, Any]:
         c = self.clamped()
@@ -506,6 +577,7 @@ class GradeState:
             "base": c.base.to_dict(),
             "tone": c.tone.to_dict(),
             "color_slice": c.color_slice.to_dict(),
+            "skin": c.skin.to_dict(),
             "bw": c.bw.to_dict(),
             "film": c.film.to_dict(),
         }
@@ -518,6 +590,7 @@ class GradeState:
             base=BaseState.from_dict(d.get("base")),
             tone=ToneState.from_dict(d.get("tone")),
             color_slice=ColorSliceState.from_dict(d.get("color_slice")),
+            skin=SkinState.from_dict(d.get("skin")),
             bw=BwState.from_dict(d.get("bw")),
             film=FilmFxState.from_dict(d.get("film")),
         ).clamped()
