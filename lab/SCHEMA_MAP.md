@@ -93,7 +93,7 @@ Envelope layout when parameters exist:
 | `2248147217` | `f2.f1` | `f32` | Shadows (`+25.0`) |
 | `2248147221` | `f2.f1` | `f32` | Color Temp (`250.0`, `500.0`, `-180.0`) |
 | `2248147222` | `f2.f1` | `f32` | Tint (`15.0`, `12.0`) |
-| `2248148486` | `f2.f24.f1[0..6]` | `{f1: 1, f3: f32}` | Color Slice 7-band Saturation (Slice `0` Red = `1.25`, `1..6` = `1.0`) |
+| `2248148486` | `f2.f24.f1[0..6]` | `{f1: 1, f2?: f32, f3: f32, f4?: f32}` | Color Slice 7-band array (`0=Red, 1=Skin, 2=Yellow, 3=Green, 4=Cyan, 5=Blue, 6=Magenta`): `f2` = Density (`[-1.0, 1.0]`, omitted when `0.0`), `f3` = Saturation (`[0.0, 2.0]`, default `1.0`), `f4` = **negated** UI Hue (`-hue`, `[-0.5, 0.5]`, omitted when `0.0`). Verified via `07_color_slice.drx`, `t2_fx_modified.drx`, and `t2_all_fx_readback.drx` |
 
 ---
 
@@ -106,19 +106,19 @@ Entries sorted ascending by `meta_id`:
 - `3221225571` (`f2.f4` varint): OFX flag A (`0` for CST / Film Grain / Halation; `1` for Glow / Vignette)
 - `3221225607` (`f2.f21` msg): OFX parameter bag:
   - `f1 = 5195353`, `f2 = plugin_id`, `f3 = "OfxImageEffectContextFilter"`, `f4 = 1`
-  - `f5[*]`: repeated `{1: param_name, 2: {3: varint | 5: str}}`
+  - `f5[*]`: repeated `{1: param_name, 2: {2: f64 (wire 1, <d) | 3: varint | 5: str}}` sorted alphabetically by `param_name` (verified via `t2_fx_modified.drx` & `t2_all_fx_readback.drx`)
 - `3221225682` (`f2.f4` varint): OFX flag B (`0` for CST / Film Grain / Halation; `1` for Glow / Vignette)
 - `3221225692` (`f2.f4` varint): `1` when Color Slice is active on the node
 
-### Captured Native ResolveFX Plugin IDs & Params
+### Captured Native ResolveFX Plugin IDs & Verified Params
 
-| Node / Tool | Plugin ID | `resolvefxVersion` | Flags `(A, B)` | Verified Keys / Enum Values |
+| Node / Tool | Plugin ID | `resolvefxVersion` | Flags `(A, B)` | Verified Keys / Enum Values & Wire Types |
 | --- | --- | --- | --- | --- |
-| Color Space Transform | `com.blackmagicdesign.resolvefx.colorspacetransformv2` | `"1.4"` | `(0, 0)` | `doFwdOOTF` (`0`/`1`), `doInvOOTF` (`0`), `inputColorSpace`, `inputGamma`, `outputColorSpace`, `outputGamma`. Verified enums: `SGAMUT3CINE_COLORSPACE`, `SONY_SLOG3_GAMMA`, `DWG_COLORSPACE`, `DAV_INTER_OETF_GAMMA`, `REC709_COLORSPACE`, `TWOPOINTFOUR_GAMMA` |
-| Film Grain | `com.blackmagicdesign.resolvefx.filmgrain` | `"3.2"` | `(0, 0)` | Default instantiation verified (`resolvefxVersion = "3.2"`) |
-| Halation | `com.blackmagicdesign.resolvefx.halationplugin` | `"1.1"` | `(0, 0)` | Default instantiation verified (`resolvefxVersion = "1.1"`) |
-| Glow | `com.blackmagicdesign.resolvefx.glow` | `"1.8"` | `(1, 1)` | `inputAlphaUsage = "InputAlphaMasksSources"` |
-| Vignette | `com.blackmagicdesign.resolvefx.vignette` | `"1.2"` | `(1, 1)` | Default instantiation verified (`resolvefxVersion = "1.2"`) |
+| Color Space Transform | `com.blackmagicdesign.resolvefx.colorspacetransformv2` | `"1.4"` | `(0, 0)` | `doFwdOOTF` (`varint` `0`/`1`), `doInvOOTF` (`varint` `0`), `inputColorSpace` (`str`), `inputGamma` (`str`), `outputColorSpace` (`str`), `outputGamma` (`str`). **Verified Working Space:** `DWG_COLORSPACE`, `DAV_INTER_OETF_GAMMA`. **Verified Output Space/Gammas (`t2_all_fx_readback.drx`):** `REC709_COLORSPACE` + `TWOPOINTFOUR_GAMMA` / `TWOPOINTTWO_GAMMA` / `REC709_APPLE_GAMMA`. **Verified Camera Input Pairs (`t2_cst_batch_readback.drx`):** Sony (`SGAMUT3CINE_COLORSPACE`/`SGAMUT3_COLORSPACE` + `SONY_SLOG3_GAMMA`), ARRI (`ALEXA3_COLORSPACE` + `LOGC_EI800_GAMMA`, `ARRI_LOGC4_COLORSPACE` + `LOGC4_EI800_GAMMA`), Canon (`CANONLOG2_COLORSPACE` + `CANONLOG2_GAMMA`/`CANONLOG3_GAMMA`), Panasonic (`VLOG_COLORSPACE` + `PANASONIC_VLOG_GAMMA`), Apple (`REC2020_COLORSPACE` + `APPLE_LOG_GAMMA`), Blackmagic (`BMDVIDEOV5_COLORSPACE` + `BMDFILMV5_GAMMA`), Fujifilm (`REC2020_COLORSPACE` + `FLOG_OETF_GAMMA`/`FLOG2_OETF_GAMMA`, `FGAMUT_C_COLORSPACE` + `FLOG2_OETF_GAMMA`), RED (`RWG_COLORSPACE` + `RED_LOG3G10_GAMMA`), DJI (`DGAMUT_COLORSPACE` + `DJI_DLOG_GAMMA`), Nikon (`REC2020_COLORSPACE` + `NLOG_OETF_GAMMA`) |
+| Film Grain | `com.blackmagicdesign.resolvefx.filmgrain` | `"3.2"` | `(0, 0)` | `filmGrainPresets` (`str`, e.g. `"GRAIN_PRE_CUSTOM"`), `GrainStrength` (`f64` `[0.0, 1.0]`, default `0.15`), `GrainSize` (`f64` `[0.0, 1.0]`, default `0.66`), `Textureness` (`f64` `[0.0, 1.0]`, default `0.70`) |
+| Halation | `com.blackmagicdesign.resolvefx.halationplugin` | `"1.1"` | `(0, 0)` | `dyeReflStrength` (`f64` `[0.0, 1.0]`, default `0.50`), `dyeReflspread` (`f64` `[0.0, 1.0]`, default `0.333`), `isolationSharp` (`f64` `[0.0, 1.0]`, default `0.20`) |
+| Glow | `com.blackmagicdesign.resolvefx.glow` | `"1.8"` | `(1, 1)` | `inputAlphaUsage` (`str` `"InputAlphaMasksSources"`), `threshold` (`f64` `[0.0, 1.0]`, default `0.75`), `spread` (`f64` `[0.0, 2.0]`, default `0.50`), `brightness` (`f64` `[0.0, 2.0]`, default `0.50`), `opacity` (`f64` `[0.0, 1.0]`, default `0.50`) |
+| Vignette | `com.blackmagicdesign.resolvefx.vignette` | `"1.2"` | `(1, 1)` | `size` (`f64` `[0.125, 1.0]`, default `0.50`), `softness` (`f64` `[0.0, 1.0]`, default `0.50`), `transparency` (`f64` `[0.0, 1.0]`, default `0.0`; UI Opacity = `1.0 - transparency`) |
 
 ---
 
