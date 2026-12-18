@@ -4,7 +4,7 @@
 
 ## 1. Project Identity
 - **Name:** Nodecraft (`nodecraft`)
-- **Version / Status:** `v1.3.0-dev` (**Tahap 0–6 / Fase 0–3 COMPLETE** — General DAG `.drx` Compiler, Multi-Scale Reference DNA, Pro Adaptive DAG Matcher & Live 2-Pass Closed-Loop Calibration verified live on DaVinci Resolve Studio `20.3.2.9`; ready for commit/tag `v1.3.0`; remote `origin`: `https://github.com/khallure/nodecraft`)
+- **Version / Status:** `v1.3.0` (**Tahap 0–7 COMPLETE & RELEASED** — General DAG `.drx` Compiler, Multi-Scale Reference DNA, Pro Adaptive DAG Matcher, Live 2-Pass Closed-Loop Calibration & LOG-Safe Camera Auto-Detection verified live on DaVinci Resolve Studio `20.3.2.9`; remote `origin`: `https://github.com/khallure/nodecraft`)
 - **Target Host:** DaVinci Resolve Studio `20.3.2+` (Windows & macOS; Free edition and Mac App Store sandboxed builds unsupported due to Resolve Scripting API restrictions)
 - **Goal:** Personal daily color-grading accelerator + clean open-source GitHub release for fellow colorists.
 
@@ -36,11 +36,11 @@
   - Linux: `~/.local/share/DaVinciResolve/Fusion/Scripts/Utility/Nodecraft.py`
 
 ## 4. Local Environment & Production Layout
-- **Python Runtime (LOCKED):** Official system **CPython `3.14.8`** `.venv` + `PySide6 6.12.1` + `numpy 2.5.5` + `Pillow 13.0.0` + stdlib `compression.zstd` + editable `nodecraft 1.2.0`. Never use standalone `uv` `cpython-3.12` (segfaults `0xC0000005` on `fusionscript.dll`).
+- **Python Runtime (LOCKED):** Official system **CPython `3.14.8`** `.venv` + `PySide6 6.12.1` + `numpy 2.5.5` + `Pillow 13.0.0` + stdlib `compression.zstd` + editable `nodecraft 1.3.0`. Never use standalone `uv` `cpython-3.12` (segfaults `0xC0000005` on `fusionscript.dll`).
 - **Production Package (`src/nodecraft/`):**
   - `engine/{drx_engine.py,dag_compiler.py,reference_dna.py,dag_matcher.py,state.py,presets.py,looks.py,color_picker.py,camera_detect.py,planner.py,palette.py,matcher.py,resolve_bridge.py}`
   - `ui/{theme.py,widgets.py,color_shifter_widget.py,match_panel.py,main_window.py}`
-  - `app.py`, `__main__.py`, `__init__.py` (`__version__ = "1.2.0"`, ready to bump/tag `v1.3.0` on release)
+  - `app.py`, `__main__.py`, `__init__.py` (`__version__ = "1.3.0"`)
 - **Tests (`tests/`):** `test_drx_engine.py`, `test_dag_compiler.py`, `test_dag_matcher.py`, `test_state_planner.py`, `test_presets_bridge.py`, `test_matcher_palette.py`, `test_packaging_installer.py`, `test_v12_film_looks_shifter.py`, `test_log_detection_bridge.py` (`58` unit tests passing, `0` skips).
 
 ## 5. Roadmap & Verification Summary
@@ -63,4 +63,4 @@
     - Built `engine/dag_matcher.py`: adaptive `DagGradePlan` -> native `DagSpec` synthesizer (`CST IN? -> BASE -> [3-Zone Split Parallel | Contrast Sheen Layer(Softlight/Overlay) | Skin Blue-Key Guard (204472347=0 Inside) | NC:CURVES (Custom Y, empirical Lum vs Sat, periodic Hue vs Hue/Sat) | COLOR | LOOK/HALATION/GLOW] -> CST OUT? -> GRAIN/VIGNETTE?`), monochrome minimal path (`BASE -> NC:CURVES -> BW` w/ RGB Mixer weights), exact `strength` rescaling (`0..1`), damped Pass 2 residual solver (`damping=0.55`), and `refine_dag_match_live(...)` with automatic no-regression safety guard (`d2 > d1 + 1e-4` -> revert to Pass 1).
     - Integrated `Match Mode` (`Pro Adaptive DAG` default vs `Classic Serial`) + `2-Pass Live Refine (closed-loop)` into `ui/match_panel.py` & `ui/main_window.py`, plus CST-safe `B/A` bypass (`exclude_labels=CST_LABELS`) and `Reset` across both modes.
     - Verified `58/58` offline unit tests (`tests/test_dag_matcher.py`, `0` failures, `0` skips), 5-reference offline benchmark (`73–122 ms/ref`, distinct adaptive topologies, all 6 Resolve invariants + `dx >= 260, dy >= 220`), live Resolve `20.3.2.9` 2-Pass Closed-Loop convergence (`ref_01`: `0.1797 -> 0.1312 -> 0.1045`, `-41.8%`; `ref_05`: `0.1572 -> 0.1044 -> 0.0908`, `-42.2%`; `USER_MANUAL` preserved, CST excluded on bypass, clean reset & baseline restore), and visual QA of live Resolve Node Graph + Viewer + crisp PySide6 Match panel.
-  - [ ] **Tahap 7 (`v1.3.0` Release Packaging & Docs — Version Bump, Changelog, Git Tag & Push)** (`🚀 Pisah ke chat baru (1-Klik Auto-Spawn)` atau commit/tag langsung)
+  - [x] **Tahap 7 (`v1.3.0` Release Packaging & Docs)** (`✅ DONE & PUSHED`): Bumped `__init__.py` & `pyproject.toml` to `1.3.0`, updated `CHANGELOG.md` & `README.md`, verified `58/58` unit tests + CLI `--version`, tagged `v1.3.0`, and pushed `main` + tag to `origin`.

@@ -4,6 +4,16 @@ All notable changes to **Nodecraft** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-18
+
+### Added
+- **General Non-Serial DAG `.drx` Compiler & 2D Auto-Layout (`engine/dag_compiler.py`):** Declarative multi-branch native DaVinci Resolve graph compiler supporting all 6 verified Resolve node types (`Corrector 44`, `Parallel Mixer 68`, `Layer Mixer 90` with `Normal`/`Multiply`/`Screen`/`Overlay`/`Softlight`/`Saturation` composite modes, `Key Mixer 91`, `RGB Splitter 117`, `RGB Combiner 116`), RGB green (`64`) & Key/Alpha blue (`16`) pipes, tool-group routing (`1`/`2`/`9`), Primary & Log Wheels, Custom YRGB & periodic HSL/Luma cubic Bezier curves (`3k+1` packing, empirical `Lum vs Sat` sign), Qualifiers + Matte Blur + Key I/O (`204472347=0` explicit Inside mask), deterministic 2D auto-layout (`dx >= 260, dy >= 220`, zero wire crossings), and strict 6-invariant `.drx` wire validation.
+- **Multi-Scale Perceptual Reference DNA (`engine/reference_dna.py`):** Local deterministic OkLab/OkLCh extractor capturing 16-point monotonic tonal curves, black floor/white ceiling/roll-off/faded-black/contrast-sheen metrics, 3-zone split-tone separation (`Shadow`/`Mid`/`Highlight`), 12-sector HSV-aligned circular hue profiles, 5-zone `Lum vs Sat` profiles, 7-band Color Slice stats, skin isolation stability, monochrome RGB Mixer weights, and perceptual distance scoring (`compute_dna_distance`).
+- **Pro Adaptive DAG Reference Matcher & Live 2-Pass Closed-Loop Calibration (`engine/dag_matcher.py`):** Reference-adaptive topology synthesizer that instantiates only the native DAG branches warranted by DNA deltas (3-Zone Split Parallel Mixer, Contrast Sheen Layer Mixer, Skin Protection Blue-Key Guard, Curves, Color Slice, Monochrome RGB Mixer, and optional native ResolveFX) with live `0–100%` strength scaling and 2-Pass Closed-Loop residual refinement (`damping = 0.55`) with an automatic no-regression safety guard.
+- **LOG-Safe CST Capture & Camera Auto-Detection (`engine/camera_detect.py`):** O(1) QuickTime/MP4/MXF atom metadata scanner + Resolve clip-property inspection + flat-LOG detection heuristic so `CST IN` and `CST OUT` stay active (and auto-insert when missing) during source frame capture and `B/A` bypass.
+- **Match & Tools UI Upgrade (`ui/match_panel.py`, `ui/main_window.py`):** Added **Match Mode** selector (`Pro Adaptive DAG` default vs `Classic Serial`), **2-Pass Live Refine (closed-loop)** toggle, live convergence diagnostics, automatic Before/After compare refresh, and CST-preserving `B/A` bypass across both modes.
+- **Expanded Verification Suite:** Added `tests/test_log_detection_bridge.py`, `tests/test_dag_compiler.py`, and `tests/test_dag_matcher.py` (`58` automated unit tests, `0` skips).
+
 ## [1.2.0] - 2026-12-17
 
 ### Added

@@ -4,7 +4,7 @@
 
 > **Zero DCTL. Zero `.cube` LUTs.** Every adjustment Nodecraft makes creates and updates real DaVinci Resolve nodes—so you can click any node in the Color Page and inspect or tweak native wheels, curves, ColorSlice, and native ResolveFX directly.
 
-![Version](https://img.shields.io/badge/version-v1.2.0-1f6feb)
+![Version](https://img.shields.io/badge/version-v1.3.0-1f6feb)
 ![DaVinci Resolve Studio](https://img.shields.io/badge/DaVinci%20Resolve%20Studio-20.3%2B-2d333b)
 ![Python](https://img.shields.io/badge/Python-3.14%2B-2d333b)
 ![UI](https://img.shields.io/badge/UI-PySide6-2d333b)
@@ -43,7 +43,7 @@
 
 Most slider panels wrap baked LUTs or custom shaders that hide your grade inside black-box plugins. **Nodecraft** keeps your entire Color Page transparent and editable:
 
-- **100% Native Nodes:** Exposure, Saturation, White Balance, Contrast/Pivot/Highlights/Shadows, 7-band Color Slice, dedicated Skin Protection, Monochrome RGB Mixer, Camera & Output CSTs, and Film ResolveFX are all real DaVinci Resolve nodes.
+- **100% Native Nodes & Pro Multi-Branch DAGs:** Exposure, Saturation, White Balance, Contrast/Pivot/Highlights/Shadows, Primary & Log Wheels, Custom YRGB & HSL/Luma Curves, Parallel Mixers, Layer Mixers (Softlight/Overlay), Blue-Key Skin Qualifiers, 7-band Color Slice, Monochrome RGB Mixer, Camera & Output CSTs, and Film ResolveFX are all real DaVinci Resolve nodes.
 - **Adaptive DWG Pipeline:** Maintains a strict **DaVinci Wide Gamut (DWG)** color-science order and inserts only the modules your look actually uses.
 - **Manual User Node Preservation:** Any manual nodes you already built on a clip stay intact and wired—Nodecraft places its managed nodes serially to their right, and both `B/A` bypass and `Reset` leave your manual nodes untouched.
 - **100% Offline & Deterministic:** Reference color matching and 8-color palette extraction run locally with `numpy` + `Pillow` in perceptual **OkLab / OkLCh** space—zero cloud APIs, zero telemetry, zero multi-GB model downloads.
@@ -161,7 +161,8 @@ The uninstaller removes the Resolve script shim and `install.json` while **prese
 - **Interactive Eyedropper Color Shifter:** Click `Pick` inside **Color Slice (7-Band)** to sample any color on the live Resolve frame—Nodecraft maps it in OkLCh to the closest ColorSlice band and automatically shifts Resolve's native **`Center`** slider onto that hue.
 - **Analog Film Lab (`LOOK`, `GRAIN`, `RATIO`):** Native **Bleach Bypass**, **Faded Blacks**, **Highlight Roll-Off**, **Split Tone**, **Gate Weave**, **Flicker**, 10 native `8mm`/`16mm`/`35mm` **Film Grain** stock presets, and per-clip **Aspect Matte (`RATIO`)** without touching Timeline Project Settings.
 - **Hybrid Flicker-Free Engine:** Instant `SetCDL` for live Exposure & Saturation, instant `SetNodeEnabled` for module toggles and `B/A` bypass, and `150 ms` debounced lossless `.drx` Protobuf merging for Tone, White Balance, 7-band Color Slice, CST, and native ResolveFX.
-- **Offline Reference Color Matcher (OkLab):** Load any local reference still (`.jpg`, `.png`, `.tif`, `.webp`), adjust **Match Strength** and **Skin Protection** (Fitzpatrick I–VI OkLCh skin detection + dedicated native `SKIN` node), detect monochrome B&W references automatically, and apply 100% native editable nodes.
+- **Pro Adaptive DAG Reference Matcher & Live 2-Pass Calibration (`v1.3`):** Extracts multi-scale OkLab/OkLCh Reference DNA locally (16-point tonal curve, 3-zone split-tone, 12-sector circular hue, 5-zone `Lum vs Sat`, skin & contrast-sheen metrics), automatically synthesizes a minimal native Resolve DAG (3-Zone Split Parallel Mixer, Contrast Sheen Layer Mixer, Skin Blue-Key Guard, Curves, Color Slice, or Monochrome RGB Mixer), and optionally runs **2-Pass Live Closed-Loop Refine** directly against Resolve's rendered frame with an automatic no-regression safety guard. Classic Serial mode remains selectable at any time.
+- **LOG-Safe CST Capture & Camera Auto-Detection:** Inspects Resolve clip properties and QuickTime/MP4/MXF metadata to auto-configure LOG camera CSTs, keeping `CST IN` and `CST OUT` active during source frame grabs and `B/A` bypass.
 - **8-Color Dominant Palette & Studio Card Export:** Deterministic seeded OkLab K-Means++ swatch extraction from either the live Resolve frame or a reference still, sortable by Luminance, Dominance, or Hue, with single/all `#HEX` clipboard copy and `1600px` PNG Palette Card export.
 - **Before / After Utilities:** Flicker-free `B/A` bypass across Nodecraft nodes only, interactive draggable & animated split-wipe preview, plus Side-by-Side PNG and animated Wipe GIF export.
 - **Portable JSON Presets & JPEG Still Export:** Save, load, and delete look presets as plain JSON files and capture the active Color Page frame directly as a JPEG still.
@@ -181,14 +182,18 @@ NODECRAFT/
 ├── src/nodecraft/
 │   ├── engine/
 │   │   ├── drx_engine.py     # Lossless Resolve 20.3+ .drx XML/Zstd/Protobuf graph codec
+│   │   ├── dag_compiler.py   # General non-serial DAG .drx compiler, 2D layout & 6-invariant validator
+│   │   ├── reference_dna.py  # Multi-scale OkLab/OkLCh Reference DNA & perceptual distance metrics
+│   │   ├── dag_matcher.py    # Dynamic topology synthesizer & live 2-pass closed-loop calibrator
+│   │   ├── camera_detect.py  # QuickTime/MP4/MXF metadata scanner & flat-LOG frame detector
 │   │   ├── state.py          # Typed GradeState model & value clamping
 │   │   ├── presets.py        # 16 verified Camera CSTs, 3 Output CSTs & JSON PresetStore
 │   │   ├── looks.py          # 8 original curated built-in cinematic looks (100% native nodes)
 │   │   ├── color_picker.py   # OkLCh median eyedropper -> ColorSlice band & Center mapper
 │   │   ├── planner.py        # Adaptive DWG node planner & .drx -> GradeState hydration
-│   │   ├── matcher.py        # Deterministic offline OkLab/OkLCh reference color matcher
+│   │   ├── matcher.py        # Classic serial offline OkLab/OkLCh reference color matcher
 │   │   ├── palette.py        # Seeded OkLab 8-color palette, PNG cards & wipe GIF exports
-│   │   └── resolve_bridge.py # Hybrid SetCDL / SetNodeEnabled / .drx Resolve API bridge
+│   │   └── resolve_bridge.py # Hybrid SetCDL / SetNodeEnabled / .drx / DAG Resolve API bridge
 │   ├── ui/
 │   │   ├── theme.py          # Dark-neutral native Resolve QSS theme
 │   │   ├── widgets.py        # ParameterSlider, CollapsibleSection, NodeStripWidget
