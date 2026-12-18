@@ -24,9 +24,17 @@ from nodecraft.engine.camera_detect import (
     CameraDetectionResult,
     detect_camera_profile_from_clip_properties,
 )
+from nodecraft.engine.dag_compiler import (
+    DAG_SPACING_X,
+    DAG_SPACING_Y,
+    CompiledDag,
+    DagSpec,
+    merge_dag_into_drx,
+)
 from nodecraft.engine.drx_engine import (
     MANAGED_LABELS,
     NodeSpec,
+    is_managed_label,
     merge_nodecraft_nodes,
     reset_nodecraft_nodes,
 )
@@ -167,6 +175,7 @@ class ResolveBridge:
         self.grab_settle_s = grab_settle_s
         self.grab_retry_s = grab_retry_s
         self.apply_settle_s = apply_settle_s
+        self.last_compiled_dag: CompiledDag | None = None
 
     def connect(self) -> bool:
         """Connect (or reconnect) to a live DaVinci Resolve Studio instance."""
@@ -238,7 +247,7 @@ class ResolveBridge:
                     index=idx,
                     label=label,
                     tools=tools,
-                    is_managed=(label in MANAGED_LABELS),
+                    is_managed=is_managed_label(label),
                 )
             )
         return ClipSnapshot(
@@ -343,6 +352,44 @@ class ResolveBridge:
             preserve_disabled_labels=preserve_disabled_labels or (),
         )
         return self.apply_specs(specs, keep_missing_managed=False)
+
+    def apply_dag(
+        self,
+        dag: DagSpec,
+        *,
+        preserve_user_nodes: bool = True,
+        auto_layout: bool = True,
+        auto_prefix_managed: bool = True,
+        spacing_x: int = DAG_SPACING_X,
+        spacing_y: int = DAG_SPACING_Y,
+        validate: bool = True,
+    ) -> ClipSnapshot:
+        """Compile a declarative `DagSpec`, merge into active clip `.drx`, and apply cleanly."""
+        project, timeline, item, _graph = self.get_active_handles()
+        with tempfile.TemporaryDirectory(prefix="nodecraft_dag_") as tmp:
+            tmp_dir = Path(tmp)
+            src_xml = self._export_drx_text_into(project, timeline, tmp_dir)
+            compiled = merge_dag_into_drx(
+                src_xml,
+                dag,
+                preserve_user_nodes=preserve_user_nodes,
+                auto_layout=auto_layout,
+                auto_prefix_managed=auto_prefix_managed,
+                spacing_x=spacing_x,
+                spacing_y=spacing_y,
+                validate=validate,
+            )
+            self.last_compiled_dag = compiled
+            merged_path = (tmp_dir / "nodecraft_dag.drx").resolve()
+            merged_path.write_text(compiled.drx_xml, encoding="utf-8")
+
+            graph = item.GetNodeGraph()
+            if graph is None or not graph.ApplyGradeFromDRX(str(merged_path), 0):
+                raise ResolveOperationError("ApplyGradeFromDRX returned False while applying DAG.")
+
+        if self.apply_settle_s > 0:
+            time.sleep(self.apply_settle_s)
+        return self.inspect_clip()
 
     def set_base_cdl_live(
         self,
@@ -531,6 +578,7 @@ class ResolveBridge:
         *,
         restore_enabled_map: dict[str, bool] | None = None,
         settle_s: float = 0.18,
+        exclude_labels: Iterable[str] = (),
     ) -> tuple[ClipSnapshot, Any, Any]:
         """Capture `(snapshot, before_pil, after_pil)` from the live Color Page clip.
 
@@ -542,13 +590,17 @@ class ResolveBridge:
         if not snapshot.managed_labels:
             return snapshot, after_img.copy(), after_img
 
-        self.set_nodecraft_bypass(True)
+        self.set_nodecraft_bypass(True, exclude_labels=exclude_labels)
         try:
             if settle_s > 0:
                 time.sleep(settle_s)
             _snap2, before_img = self.capture_current_frame_image()
         finally:
-            self.set_nodecraft_bypass(False, restore_enabled_map=restore_enabled_map)
+            self.set_nodecraft_bypass(
+                False,
+                restore_enabled_map=restore_enabled_map,
+                exclude_labels=exclude_labels,
+            )
             if settle_s > 0:
                 time.sleep(min(0.10, settle_s))
         return snapshot, before_img, after_img

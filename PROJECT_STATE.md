@@ -4,7 +4,7 @@
 
 ## 1. Project Identity
 - **Name:** Nodecraft (`nodecraft`)
-- **Version / Status:** `v1.2.0` (**Tahap 0–5 COMPLETE** — Native Film Lab `LOOK`, 8 Built-In Looks, Grain Stock Presets, `RATIO` Matte & Eyedropper Color Shifter verified live; remote `origin`: `https://github.com/khallure/nodecraft`)
+- **Version / Status:** `v1.3.0-dev` (**Tahap 0–6 / Fase 0–3 COMPLETE** — General DAG `.drx` Compiler, Multi-Scale Reference DNA, Pro Adaptive DAG Matcher & Live 2-Pass Closed-Loop Calibration verified live on DaVinci Resolve Studio `20.3.2.9`; ready for commit/tag `v1.3.0`; remote `origin`: `https://github.com/khallure/nodecraft`)
 - **Target Host:** DaVinci Resolve Studio `20.3.2+` (Windows & macOS; Free edition and Mac App Store sandboxed builds unsupported due to Resolve Scripting API restrictions)
 - **Goal:** Personal daily color-grading accelerator + clean open-source GitHub release for fellow colorists.
 
@@ -38,10 +38,10 @@
 ## 4. Local Environment & Production Layout
 - **Python Runtime (LOCKED):** Official system **CPython `3.14.8`** `.venv` + `PySide6 6.12.1` + `numpy 2.5.5` + `Pillow 13.0.0` + stdlib `compression.zstd` + editable `nodecraft 1.2.0`. Never use standalone `uv` `cpython-3.12` (segfaults `0xC0000005` on `fusionscript.dll`).
 - **Production Package (`src/nodecraft/`):**
-  - `engine/{drx_engine.py,state.py,presets.py,looks.py,color_picker.py,camera_detect.py,planner.py,palette.py,matcher.py,resolve_bridge.py}`
+  - `engine/{drx_engine.py,dag_compiler.py,reference_dna.py,dag_matcher.py,state.py,presets.py,looks.py,color_picker.py,camera_detect.py,planner.py,palette.py,matcher.py,resolve_bridge.py}`
   - `ui/{theme.py,widgets.py,color_shifter_widget.py,match_panel.py,main_window.py}`
-  - `app.py`, `__main__.py`, `__init__.py` (`__version__ = "1.2.0"`)
-- **Tests (`tests/`):** `test_drx_engine.py`, `test_state_planner.py`, `test_presets_bridge.py`, `test_matcher_palette.py`, `test_packaging_installer.py`, `test_v12_film_looks_shifter.py`, `test_log_detection_bridge.py` (`47` unit tests passing).
+  - `app.py`, `__main__.py`, `__init__.py` (`__version__ = "1.2.0"`, ready to bump/tag `v1.3.0` on release)
+- **Tests (`tests/`):** `test_drx_engine.py`, `test_dag_compiler.py`, `test_dag_matcher.py`, `test_state_planner.py`, `test_presets_bridge.py`, `test_matcher_palette.py`, `test_packaging_installer.py`, `test_v12_film_looks_shifter.py`, `test_log_detection_bridge.py` (`58` unit tests passing, `0` skips).
 
 ## 5. Roadmap & Verification Summary
 - **Tahap 0–5 (`v1.0.0` -> `v1.2.0`)** (`✅ DONE & PUSHED` to `https://github.com/khallure/nodecraft`, tags `v1.1.0`, `v1.2.0`)
@@ -54,5 +54,13 @@
     - Archived 5 benchmark reference stills in `GRADING TEST/REFS/` (gitignored via `GRADING TEST/`).
     - Built `lab/capture_v13_graph_schemas.py` (`--analyze`, `--analyze-dir`, `--probe-live`) + captured 36 empirical `.drx` fixtures in `lab/exports/v13_schemas/` covering Parallel Mixer (`68`), Layer Mixer (`90` + Composite Modes), Key Mixer (`91`), RGB Splitter/Combiner (`117`/`116`), Key pipes (`16`/`64`), Primary/Log Wheels, Custom YRGB & HSL/Luma Curves, Qualifiers + Matte Blur + Key Gain/Invert, and RGB Mixer Monochrome Weights.
     - Built & verified `lab/verify_v13_roundtrip.py`: `--offline-validate` passed all 14 synthetic DAGs, live Resolve `20.3.2.9` verification passed all 6 suites (`T1 delta=0.04512`, `T2 Norm/Soft=0.07530 / Soft/Ovl=0.02411`, `T3 delta=0.06705`, `T4 KeyMix=0.08419 / KeyInv=0.07887`, `T5 YRGB=0.04301 / LvsS y=0.20->0.10897 vs y=0.80->0.05102 / HvH+Mix=0.17881`, `T6 8-node Showcase=0.03343`, plus `USER_MANUAL`-only reset) with live Node Graph visual QA (`dx >= 260, dy >= 220` layout verified) and documented full specs in `lab/SCHEMA_MAP.md` Section 10.
-  - [ ] **Fase 2 — General DAG `.drx` Compiler & Auto-Layout 2D** (`🚀 Pisah ke chat baru (1-Klik Auto-Spawn)`)
-  - [ ] **Fase 3 — Multi-Scale Reference DNA, Dynamic Topology Synthesizer & Live 2-Pass Closed-Loop Calibration** (`🚀 Pisah ke chat baru (1-Klik Auto-Spawn)`)
+  - [x] **Fase 2 — General DAG `.drx` Compiler & Auto-Layout 2D** (`✅ DONE`):
+    - Built production `engine/dag_compiler.py`: declarative `DagNode` / `DagEdge` / `DagSpec` / `CompiledDag`, all 6 Resolve node types (`44`, `68`, `90` w/ 6 composite modes, `91`, `117`, `116`), RGB (`64`) & Key (`16`) pipes, multi-branch `Graph.f9`, tool-group routing (`1`/`2`/`9`), ResolveFX attachment (`DagNode.from_node_spec`), `build_cubic_bezier_spline` (`3k+1` & Custom YRGB `3k+2`), periodic `Hue vs *` wrapping, empirical `Lum vs Sat` sign helper, explicit `204472347` Key Input Invert default (`0=Inside`) & override, deterministic port-aware 2D auto-layout (`dx >= 260, dy >= 220`, zero wire crossings), and strict 6-invariant `validate_compiled_drx`.
+    - Integrated `MANAGED_DAG_PREFIX = "NC:"` + `is_managed_label` + multi-branch `Graph.f9` scan + monotonic user-edge ID refresh in `engine/drx_engine.py`, and added `ResolveBridge.apply_dag(...)` with `set_nodecraft_bypass(..., exclude_labels=CST_LABELS)` & `reset_nodecraft()` parity.
+    - Verified `53/53` offline unit tests (`tests/test_dag_compiler.py`) + live Resolve `20.3.2.9` 11-node DAG smoke & visual Node Graph QA (`USER_MANUAL -> CST IN -> BASE -> Parallel Mixer -> Layer Mixer(Softlight) + Blue Key -> Curves -> CST OUT`, graded delta `0.13229`, CST-safe bypass delta `0.11597`, zero overlaps/crossings, clean `USER_MANUAL`-only reset & baseline restore).
+  - [x] **Fase 3 — Multi-Scale Reference DNA, Dynamic Topology Synthesizer & Live 2-Pass Closed-Loop Calibration** (`✅ DONE`):
+    - Built `engine/reference_dna.py`: deterministic local OkLab/OkLCh DNA extractor (`16`-pt monotonic luma/sRGB Y profiles, black floor/white ceiling/slopes/roll-off/faded-black/sheen scores, 3-zone split-tone separation, 12-sector HSV-aligned circular hue profile, 5-zone `Lum vs Sat` bins, 7-band Color Slice stats, skin coverage/cast stability, monochrome RGB Mixer weights, FX heuristics) + `compute_dna_distance` breakdown (`total_score`, `tone_err`, `wb_split_err`, `chroma_err`, `hue_err`).
+    - Built `engine/dag_matcher.py`: adaptive `DagGradePlan` -> native `DagSpec` synthesizer (`CST IN? -> BASE -> [3-Zone Split Parallel | Contrast Sheen Layer(Softlight/Overlay) | Skin Blue-Key Guard (204472347=0 Inside) | NC:CURVES (Custom Y, empirical Lum vs Sat, periodic Hue vs Hue/Sat) | COLOR | LOOK/HALATION/GLOW] -> CST OUT? -> GRAIN/VIGNETTE?`), monochrome minimal path (`BASE -> NC:CURVES -> BW` w/ RGB Mixer weights), exact `strength` rescaling (`0..1`), damped Pass 2 residual solver (`damping=0.55`), and `refine_dag_match_live(...)` with automatic no-regression safety guard (`d2 > d1 + 1e-4` -> revert to Pass 1).
+    - Integrated `Match Mode` (`Pro Adaptive DAG` default vs `Classic Serial`) + `2-Pass Live Refine (closed-loop)` into `ui/match_panel.py` & `ui/main_window.py`, plus CST-safe `B/A` bypass (`exclude_labels=CST_LABELS`) and `Reset` across both modes.
+    - Verified `58/58` offline unit tests (`tests/test_dag_matcher.py`, `0` failures, `0` skips), 5-reference offline benchmark (`73–122 ms/ref`, distinct adaptive topologies, all 6 Resolve invariants + `dx >= 260, dy >= 220`), live Resolve `20.3.2.9` 2-Pass Closed-Loop convergence (`ref_01`: `0.1797 -> 0.1312 -> 0.1045`, `-41.8%`; `ref_05`: `0.1572 -> 0.1044 -> 0.0908`, `-42.2%`; `USER_MANUAL` preserved, CST excluded on bypass, clean reset & baseline restore), and visual QA of live Resolve Node Graph + Viewer + crisp PySide6 Match panel.
+  - [ ] **Tahap 7 (`v1.3.0` Release Packaging & Docs — Version Bump, Changelog, Git Tag & Push)** (`🚀 Pisah ke chat baru (1-Klik Auto-Spawn)` atau commit/tag langsung)

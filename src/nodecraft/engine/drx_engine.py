@@ -40,6 +40,12 @@ MANAGED_ORDER: tuple[str, ...] = (
     "SPLIT",
 )
 MANAGED_LABELS: frozenset[str] = frozenset(MANAGED_ORDER)
+MANAGED_DAG_PREFIX = "NC:"
+
+
+def is_managed_label(label: str) -> bool:
+    """Return True if a Resolve node label belongs to Nodecraft (classic or v1.3 DAG)."""
+    return bool(label) and (label in MANAGED_LABELS or label.startswith(MANAGED_DAG_PREFIX))
 
 # Verified Resolve 20.3.2 Corrector parameter IDs (node.f9.f1.f6.f2.f3[*]).
 PARAM_SATURATION = 100663301        # f32 (entry.f2.f1)
@@ -75,6 +81,7 @@ COLOR_SLICE_ORDER: tuple[str, ...] = (
 
 # Verified Resolve 20.3.2 Node metadata IDs (node.f10.f1[*]).
 META_NODE_ENABLED = 3221225473        # {f2: 2} enabled, {f2: 0} disabled
+META_LAYER_COMPOSITE_MODE = 3221225539  # {f2: varint} on Layer Mixer (90)
 META_OFX_PLUGIN_ID = 3221225545       # {f5: str}
 META_OFX_INSTANCE_ID = 3221225566     # {f5: str}
 META_OFX_FLAG_A = 3221225571          # {f4: varint}
@@ -138,6 +145,11 @@ ASPECT_RATIO_BY_ID: dict[str, float] = {aid: val for aid, _lbl, val in ASPECT_RA
 
 OFX_MAGIC_VER = 5195353
 NODE_TYPE_CORRECTOR = 44
+NODE_TYPE_PARALLEL_MIXER = 68
+NODE_TYPE_LAYER_MIXER = 90
+NODE_TYPE_KEY_MIXER = 91
+NODE_TYPE_COMBINER = 116
+NODE_TYPE_SPLITTER = 117
 NODE_DEFAULT_ORDER_BYTES = bytes.fromhex("0304050612")
 NODE_SPACING_X = 256
 NODE_DEFAULT_X = 190
@@ -748,11 +760,11 @@ def merge_nodecraft_nodes(
             pf = parse_fields(gf.value)
             port_id = _get_varint(pf, 1, 0)
             max_id = max(max_id, port_id)
-            f3 = _get_first(pf, 3)
-            if f3 and f3.wire_type == 2 and isinstance(f3.value, bytes):
-                for cf in parse_fields(f3.value):
-                    if cf.field_no in (1, 3, 4) and cf.wire_type == 0 and isinstance(cf.value, int):
-                        max_id = max(max_id, cf.value)
+            for item in pf:
+                if item.field_no == 3 and item.wire_type == 2 and isinstance(item.value, bytes):
+                    for cf in parse_fields(item.value):
+                        if cf.field_no in (1, 3, 4) and cf.wire_type == 0 and isinstance(cf.value, int):
+                            max_id = max(max_id, cf.value)
         elif gf.field_no in (1, 12):
             if gf.field_no == 12 and isinstance(gf.value, int):
                 old_rev = max(old_rev, gf.value // 2)
@@ -763,7 +775,7 @@ def merge_nodecraft_nodes(
     user_nodes: list[tuple[int, str, int, int, bytes]] = []
     existing_nc: dict[str, tuple[int, bytes]] = {}
     for nid, label, nx, ny, raw_bytes in existing_nodes:
-        if label in MANAGED_LABELS:
+        if is_managed_label(label):
             existing_nc[label] = (nid, raw_bytes)
         else:
             user_nodes.append((nid, label, nx, ny, raw_bytes))
@@ -799,7 +811,7 @@ def merge_nodecraft_nodes(
     spec_by_label: dict[str, NodeSpec | None] = {s.label: s for s in specs}
     if keep_missing_managed:
         for lbl in existing_nc:
-            if lbl not in spec_by_label:
+            if lbl in MANAGED_LABELS and lbl not in spec_by_label:
                 spec_by_label[lbl] = None
 
     order_index = {lbl: i for i, lbl in enumerate(MANAGED_ORDER)}
@@ -850,7 +862,14 @@ def merge_nodecraft_nodes(
         )
         final_node_fields.append(_bytes_field(7, neutral_bytes))
 
-    final_edges: list[RawField] = list(preserved_user_edges)
+    final_edges: list[RawField] = []
+    for raw_edge in preserved_user_edges:
+        if isinstance(raw_edge.value, bytes):
+            ef = _set_or_replace(parse_fields(raw_edge.value), _varint_field(7, next_id))
+            next_id += 1
+            final_edges.append(_msg_field(8, ef))
+        else:
+            final_edges.append(raw_edge)
     chain: list[int] = ([] if user_tail_id is None else [user_tail_id]) + nc_ids
     for a, b in zip(chain, chain[1:]):
         final_edges.append(_make_edge(a, b, next_id))
@@ -999,8 +1018,9 @@ def read_node_params(drx_xml: str) -> list[dict[str, Any]]:
 
         f9 = _get_first(nf, 9)
         if f9 and isinstance(f9.value, bytes):
-            f1 = _get_first(parse_fields(f9.value), 1)
-            if f1 and isinstance(f1.value, bytes):
+            for f1 in parse_fields(f9.value):
+                if f1.field_no != 1 or not isinstance(f1.value, bytes):
+                    continue
                 f6 = _get_first(parse_fields(f1.value), 6)
                 if f6 and isinstance(f6.value, bytes):
                     f2 = _get_first(parse_fields(f6.value), 2)
@@ -1131,6 +1151,7 @@ def read_node_params(drx_xml: str) -> list[dict[str, Any]]:
                 "x": _get_varint(nf, 4, 0),
                 "y": _get_varint(nf, 5, 0),
                 "label": _get_str(nf, 6, ""),
+                "node_type": _get_varint(nf, 8, NODE_TYPE_CORRECTOR),
                 "enabled": enabled,
                 "float_params": float_params,
                 "int_params": int_params,

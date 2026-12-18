@@ -9,6 +9,12 @@ from typing import Callable
 from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from nodecraft.engine.dag_matcher import (
+    DagMatchResult,
+    LiveRefineResult,
+    rescale_dag_match,
+    synthesize_dag_match,
+)
 from nodecraft.engine.matcher import MatchResult, blend_grade_state, match_reference_to_grade
 from nodecraft.engine.palette import (
     ColorPalette,
@@ -322,8 +328,10 @@ class SplitCompareWidget(QtWidgets.QWidget):
 class MatchToolsPanel(QtWidgets.QWidget):
     """Scrollable `Match & Tools` tab for Reference Matcher, 8-Color Palette, and B/A Split."""
 
-    apply_match_requested = QtCore.Signal(object)  # emits GradeState
-    status_message = QtCore.Signal(str, bool)      # (message, is_error)
+    apply_match_requested = QtCore.Signal(object)   # emits GradeState (Classic Serial mode)
+    apply_dag_requested = QtCore.Signal(object)     # emits DagMatchResult (Pro Adaptive DAG 1-pass)
+    refine_dag_requested = QtCore.Signal(object)    # emits dict payload (Pro Adaptive DAG 2-pass live)
+    status_message = QtCore.Signal(str, bool)       # (message, is_error)
 
     def __init__(
         self,
@@ -345,6 +353,8 @@ class MatchToolsPanel(QtWidgets.QWidget):
         self._ref_img: Image.Image | None = None
         self._ref_label = ""
         self._last_match: MatchResult | None = None
+        self._last_dag_match: DagMatchResult | None = None
+        self._last_refine: LiveRefineResult | None = None
 
         self._palette_img: Image.Image | None = None
         self._palette_label = ""
@@ -412,6 +422,23 @@ class MatchToolsPanel(QtWidgets.QWidget):
         pick_row.addWidget(self.load_ref_btn, 1)
         lay.addLayout(pick_row)
 
+        # Match Mode selector (Pro Adaptive DAG default vs Classic Serial)
+        mode_row = QtWidgets.QHBoxLayout()
+        mode_row.setSpacing(6)
+        mode_lbl = QtWidgets.QLabel("Match Mode")
+        mode_lbl.setObjectName("ParamLabel")
+        self.match_mode_combo = ChevronComboBox()
+        self.match_mode_combo.addItem("Pro Adaptive DAG", "dag")
+        self.match_mode_combo.addItem("Classic Serial", "serial")
+        self.match_mode_combo.setToolTip(
+            "Pro Adaptive DAG builds multi-branch Resolve graphs (Parallel/Layer Mixers, Blue Key, Curves); "
+            "Classic Serial uses the linear Grade tab stack."
+        )
+        self.match_mode_combo.currentIndexChanged.connect(self._on_match_mode_changed)
+        mode_row.addWidget(mode_lbl)
+        mode_row.addWidget(self.match_mode_combo, 1)
+        lay.addLayout(mode_row)
+
         # Match controls
         self.strength_slider = ParameterSlider(
             "Match Strength",
@@ -438,10 +465,19 @@ class MatchToolsPanel(QtWidgets.QWidget):
         self.adaptive_fx_check = QtWidgets.QCheckBox("Include adaptive Film FX suggestions")
         self.adaptive_fx_check.setChecked(True)
         self.adaptive_fx_check.setToolTip(
-            "Allow matcher to suggest subtle native Halation, Glow, Grain, or Vignette nodes"
+            "Allow matcher to suggest subtle native Film Look, Halation, Glow, Grain, or Vignette nodes"
         )
         self.adaptive_fx_check.toggled.connect(lambda _c: self._reanalyze_if_ready())
         lay.addWidget(self.adaptive_fx_check)
+
+        self.live_refine_check = QtWidgets.QCheckBox("2-Pass Live Refine (closed-loop)")
+        self.live_refine_check.setChecked(True)
+        self.live_refine_check.setToolTip(
+            "Measure Resolve's live rendered Pass 1 frame and run a damped Pass 2 calibration "
+            "with automatic no-regression safety guard"
+        )
+        self.live_refine_check.toggled.connect(self._update_apply_button_label)
+        lay.addWidget(self.live_refine_check)
 
         # Analyze & Apply row
         act_row = QtWidgets.QHBoxLayout()
@@ -450,7 +486,7 @@ class MatchToolsPanel(QtWidgets.QWidget):
         self.analyze_btn.setToolTip("Run local deterministic OkLab analysis without changing Resolve yet")
         self.analyze_btn.clicked.connect(self.run_analysis)
 
-        self.apply_match_btn = QtWidgets.QPushButton("Apply Native Nodes")
+        self.apply_match_btn = QtWidgets.QPushButton("Apply && 2-Pass Refine")
         self.apply_match_btn.setObjectName("PrimaryBtn")
         self.apply_match_btn.setEnabled(False)
         self.apply_match_btn.setToolTip("Write matched parameters into real editable Resolve Color Page nodes")
@@ -659,11 +695,33 @@ class MatchToolsPanel(QtWidgets.QWidget):
         except Exception as exc:
             self.status_message.emit(f"Failed to load reference: {exc}", True)
 
+    def match_mode(self) -> str:
+        """Return active Reference Matcher mode: `'dag'` (Pro Adaptive DAG) or `'serial'`."""
+        return str(self.match_mode_combo.currentData() or "dag")
+
+    def set_match_mode(self, mode: str) -> None:
+        idx = self.match_mode_combo.findData(str(mode).strip().lower())
+        if idx >= 0:
+            self.match_mode_combo.setCurrentIndex(idx)
+
+    def _update_apply_button_label(self) -> None:
+        is_dag = self.match_mode() == "dag"
+        self.live_refine_check.setEnabled(is_dag)
+        if is_dag and self.live_refine_check.isChecked():
+            self.apply_match_btn.setText("Apply && 2-Pass Refine")
+        else:
+            self.apply_match_btn.setText("Apply Native Nodes")
+
+    def _on_match_mode_changed(self, _index: int) -> None:
+        self._update_apply_button_label()
+        self._reanalyze_if_ready()
+
     def _reanalyze_if_ready(self) -> None:
-        if self._source_img is not None and self._ref_img is not None and self._last_match is not None:
+        has_prev = (self._last_match is not None) or (self._last_dag_match is not None)
+        if self._source_img is not None and self._ref_img is not None and has_prev:
             self.run_analysis()
 
-    def run_analysis(self) -> MatchResult | None:
+    def run_analysis(self) -> DagMatchResult | MatchResult | None:
         if self._source_img is None:
             try:
                 img, label = self._grab_source_cb()
@@ -676,6 +734,32 @@ class MatchToolsPanel(QtWidgets.QWidget):
             return None
 
         try:
+            if self.match_mode() == "dag":
+                dag_res = synthesize_dag_match(
+                    self._source_img,
+                    self._ref_img,
+                    base_color_management=self._get_color_mgmt_cb(),
+                    strength=self.strength_slider.value(),
+                    skin_protect=self.skin_protect_slider.value(),
+                    include_adaptive_fx=self.adaptive_fx_check.isChecked(),
+                    source_label=self._source_label,
+                    reference_label=self._ref_label,
+                )
+                self._last_dag_match = dag_res
+                self._last_match = None
+                self._last_refine = None
+                self._render_dag_diagnostics(dag_res)
+                self.apply_match_btn.setEnabled(True)
+                self._palette_img = self._ref_img
+                self._palette_label = self._ref_label
+                self._extract_and_display_palette(self._ref_img, self._ref_label)
+                self.status_message.emit(
+                    f"Analyzed Pro DAG ({dag_res.diagnostics.topology_tag}) — "
+                    f"{dag_res.diagnostics.node_count} native nodes ready.",
+                    False,
+                )
+                return dag_res
+
             result = match_reference_to_grade(
                 self._source_img,
                 self._ref_img,
@@ -687,6 +771,8 @@ class MatchToolsPanel(QtWidgets.QWidget):
                 reference_label=self._ref_label,
             )
             self._last_match = result
+            self._last_dag_match = None
+            self._last_refine = None
             self._render_diagnostics(result)
             self.apply_match_btn.setEnabled(True)
             # Update palette view to show reference palette immediately
@@ -703,6 +789,16 @@ class MatchToolsPanel(QtWidgets.QWidget):
             return None
 
     def _on_strength_changed(self, val: float) -> None:
+        if self.match_mode() == "dag" and self._last_dag_match is not None:
+            rescaled = rescale_dag_match(
+                self._last_dag_match,
+                val,
+                base_color_management=self._get_color_mgmt_cb(),
+            )
+            self._last_dag_match = rescaled
+            self._render_dag_diagnostics(rescaled, strength_pct=int(round(val * 100)))
+            return
+
         if self._last_match is None:
             return
         blended = blend_grade_state(
@@ -745,6 +841,29 @@ class MatchToolsPanel(QtWidgets.QWidget):
             )
         self.diag_body_lbl.setText("\n".join(lines))
 
+    def _render_dag_diagnostics(
+        self,
+        result: DagMatchResult,
+        *,
+        strength_pct: int | None = None,
+        extra_line: str = "",
+    ) -> None:
+        d = result.diagnostics
+        nodes_txt = " · ".join(d.planned_nodes) if d.planned_nodes else "Neutral"
+        if strength_pct is not None:
+            self.diag_nodes_lbl.setText(f"DAG ({d.topology_tag}, {strength_pct}%): {nodes_txt}")
+        else:
+            self.diag_nodes_lbl.setText(f"DAG ({d.topology_tag}): {nodes_txt}")
+        header = (
+            f"Luma P50 {d.source_luma_p50:.2f} → {d.reference_luma_p50:.2f}  |  "
+            f"Chroma {d.source_chroma_p75:.3f} → {d.reference_chroma_p75:.3f}  |  "
+            f"Skin {d.source_skin_pct:.1f}%"
+        )
+        lines = [header, *d.summary_lines]
+        if extra_line:
+            lines.append(extra_line)
+        self.diag_body_lbl.setText("\n".join(lines))
+
     def _render_diagnostics(self, result: MatchResult) -> None:
         d = result.diagnostics
         nodes_txt = " · ".join(d.planned_nodes) if d.planned_nodes else "Neutral"
@@ -757,20 +876,69 @@ class MatchToolsPanel(QtWidgets.QWidget):
         body = "\n".join([header, *d.summary_lines])
         self.diag_body_lbl.setText(body)
 
+    def update_live_refine_diagnostics(self, refine_res: LiveRefineResult) -> None:
+        """Display 2-Pass Closed-Loop convergence metrics and refresh B/A compare frames."""
+        self._last_refine = refine_res
+        self._last_dag_match = refine_res.final_match
+        self._render_dag_diagnostics(
+            refine_res.final_match,
+            extra_line=refine_res.summary_text(),
+        )
+        self.set_before_after_images(
+            refine_res.source_image,
+            refine_res.final_image,
+            refine_res.snapshot.clip_name or self._source_label or "Match",
+        )
+
     def current_matched_state(self) -> GradeState | None:
-        if self._last_match is None:
+        if self._last_match is not None:
+            return blend_grade_state(
+                self._last_match.full_state,
+                self.strength_slider.value(),
+                base_color_management=self._get_color_mgmt_cb(),
+            )
+        if self._last_dag_match is not None:
+            return self._last_dag_match.grade_state
+        return None
+
+    def current_dag_match(self) -> DagMatchResult | None:
+        if self._last_dag_match is None:
             return None
-        return blend_grade_state(
-            self._last_match.full_state,
+        return rescale_dag_match(
+            self._last_dag_match,
             self.strength_slider.value(),
             base_color_management=self._get_color_mgmt_cb(),
         )
 
     def apply_current_match(self) -> None:
+        if self.match_mode() == "dag":
+            dag_res = self.current_dag_match()
+            if dag_res is None:
+                analyzed = self.run_analysis()
+                if not isinstance(analyzed, DagMatchResult):
+                    return
+                dag_res = analyzed
+
+            if self.live_refine_check.isChecked():
+                self.refine_dag_requested.emit(
+                    {
+                        "source_image": self._source_img,
+                        "reference_image": self._ref_img,
+                        "strength": self.strength_slider.value(),
+                        "skin_protect": self.skin_protect_slider.value(),
+                        "include_adaptive_fx": self.adaptive_fx_check.isChecked(),
+                        "source_label": self._source_label,
+                        "reference_label": self._ref_label,
+                    }
+                )
+            else:
+                self.apply_dag_requested.emit(dag_res)
+            return
+
         state = self.current_matched_state()
         if state is None:
             res = self.run_analysis()
-            if res is None:
+            if not isinstance(res, MatchResult):
                 return
             state = res.grade_state
         self.apply_match_requested.emit(state)

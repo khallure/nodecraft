@@ -11,6 +11,7 @@ from PySide6 import QtCore, QtWidgets
 from nodecraft import __version__
 from nodecraft.engine.camera_detect import CameraDetectionResult
 from nodecraft.engine.color_picker import ColorPickResult
+from nodecraft.engine.dag_matcher import DagMatchResult, refine_dag_match_live
 from nodecraft.engine.drx_engine import (
     ASPECT_RATIO_PRESETS,
     COLOR_SLICE_ORDER,
@@ -24,6 +25,7 @@ from nodecraft.engine.presets import (
     PresetStore,
 )
 from nodecraft.engine.resolve_bridge import (
+    CST_LABELS,
     ClipSnapshot,
     GalleryClosedError,
     ResolveBridge,
@@ -241,6 +243,8 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             get_color_mgmt_cb=lambda: self.state.color_management.clamped(),
         )
         self.match_panel.apply_match_requested.connect(self._on_apply_matched_state)
+        self.match_panel.apply_dag_requested.connect(self._on_apply_matched_dag)
+        self.match_panel.refine_dag_requested.connect(self._on_refine_matched_dag)
         self.match_panel.status_message.connect(self._on_match_panel_status)
         self.tab_stack.addWidget(self.match_panel)
 
@@ -1063,20 +1067,21 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             snap, affected = self.bridge.set_nodecraft_bypass(
                 bool(checked),
                 restore_enabled_map=self.state.managed_enabled_map(),
+                exclude_labels=CST_LABELS,
             )
             self._apply_snapshot_to_ui(snap)
             if not affected:
                 self._set_bypass_ui_silently(False)
-                self._set_status("No Nodecraft nodes on clip yet to bypass.")
+                self._set_status("No creative Nodecraft nodes on clip yet to bypass.")
                 return
             self._bypass_active = bool(checked)
             self.bypass_btn.setText("Before" if checked else "B/A")
             if checked:
                 self._set_status(
-                    f"BEFORE — bypassed {len(affected)} Nodecraft nodes (user nodes preserved)."
+                    f"BEFORE — bypassed {len(affected)} creative Nodecraft nodes (CST & user nodes preserved)."
                 )
             else:
-                self._set_status(f"AFTER — restored {len(affected)} Nodecraft nodes.")
+                self._set_status(f"AFTER — restored {len(affected)} creative Nodecraft nodes.")
         except Exception as exc:
             self._set_bypass_ui_silently(False)
             self._set_status(str(exc), error=True)
@@ -1714,10 +1719,12 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             self.bridge.set_nodecraft_bypass(
                 False,
                 restore_enabled_map=self.state.managed_enabled_map(),
+                exclude_labels=CST_LABELS,
             )
             self._set_bypass_ui_silently(False)
         snap, before_img, after_img = self.bridge.capture_before_after_frames(
             restore_enabled_map=self.state.managed_enabled_map(),
+            exclude_labels=CST_LABELS,
         )
         self._apply_snapshot_to_ui(snap)
         return before_img, after_img, snap.clip_name
@@ -1727,3 +1734,57 @@ class NodecraftMainWindow(QtWidgets.QWidget):
             return
         self.apply_state_to_ui(matched_state)
         self._flush_drx_now()
+
+    def _on_apply_matched_dag(self, dag_result: object) -> None:
+        if not isinstance(dag_result, DagMatchResult):
+            return
+        if self._drx_timer.isActive():
+            self._drx_timer.stop()
+        try:
+            if self._bypass_active:
+                self._set_bypass_ui_silently(False)
+            snap = self.bridge.apply_dag(dag_result.dag, preserve_user_nodes=True)
+            self._apply_snapshot_to_ui(snap)
+            self.apply_state_to_ui(dag_result.grade_state)
+            self._set_status(
+                f"Applied Pro DAG ({dag_result.diagnostics.topology_tag}, {len(snap.nodes)} native nodes)."
+            )
+        except GalleryClosedError as exc:
+            self._set_status(str(exc), error=True)
+        except Exception as exc:
+            self._set_status(str(exc), error=True)
+
+    def _on_refine_matched_dag(self, payload: object) -> None:
+        if not isinstance(payload, dict):
+            return
+        ref_img = payload.get("reference_image")
+        if ref_img is None:
+            self._set_status("Load a Reference Still before running 2-Pass Live Refine.", error=True)
+            return
+        if self._drx_timer.isActive():
+            self._drx_timer.stop()
+        try:
+            if self._bypass_active:
+                self._set_bypass_ui_silently(False)
+            self._set_status("Running 2-Pass Live Closed-Loop Calibration in Resolve...")
+            QtWidgets.QApplication.processEvents()
+            refine_res = refine_dag_match_live(
+                self.bridge,
+                ref_img,
+                source_image=payload.get("source_image"),
+                base_color_management=self.state.color_management.clamped(),
+                strength=float(payload.get("strength", 0.75)),
+                skin_protect=float(payload.get("skin_protect", 0.65)),
+                include_adaptive_fx=bool(payload.get("include_adaptive_fx", True)),
+                source_label=str(payload.get("source_label", "")),
+                reference_label=str(payload.get("reference_label", "")),
+                preserve_user_nodes=True,
+            )
+            self._apply_snapshot_to_ui(refine_res.snapshot)
+            self.apply_state_to_ui(refine_res.final_match.grade_state)
+            self.match_panel.update_live_refine_diagnostics(refine_res)
+            self._set_status(refine_res.summary_text())
+        except GalleryClosedError as exc:
+            self._set_status(str(exc), error=True)
+        except Exception as exc:
+            self._set_status(str(exc), error=True)
