@@ -141,6 +141,7 @@ from drx_diff import decode_protobuf_wire  # noqa: E402
 BASELINE_V13_DRX = REPO_ROOT / "lab" / "exports" / "v13_schemas" / "00_v13_baseline.drx"
 CDL_FIXTURE_DRX = REPO_ROOT / "lab" / "exports" / "01_cdl.drx"
 TWO_USER_FIXTURE_DRX = REPO_ROOT / "lab" / "exports" / "03_two_nodes_labeled.drx"
+RT_35B_FIXTURE_DRX = REPO_ROOT / "lab" / "exports" / "rt_02_readback.drx"
 
 
 class _MockAlbum:
@@ -946,6 +947,79 @@ class DagCompilerTests(unittest.TestCase):
                     nodes=(DagNode("r", "BASE"), DagNode("s1", "S1"), DagNode("s2", "S2")),
                     edges=(rgb_edge("r", "s1"), rgb_edge("r", "s2")),
                 ),
+            )
+
+    def test_variable_length_top_f3_and_graph_f3_validation(self) -> None:
+        dag = DagSpec(
+            nodes=(
+                DagNode("base", "BASE", float_params={PARAM_TEMP: 120.0}),
+                DagNode("par_a", "PAR_A"),
+                DagNode("par_b", "PAR_B"),
+                make_parallel_mixer_node("pmix", "PAR MIX"),
+            ),
+            edges=(
+                rgb_edge("base", "par_a"),
+                rgb_edge("base", "par_b"),
+                rgb_edge("par_a", "pmix", dst_port=0),
+                rgb_edge("par_b", "pmix", dst_port=1),
+            ),
+        )
+
+        # 1. Real 35-byte top_fields[3] Resolve fixture (varint f12 < 2^35) merges & validates cleanly
+        if RT_35B_FIXTURE_DRX.is_file():
+            rt_xml = RT_35B_FIXTURE_DRX.read_text(encoding="utf-8")
+            rt_top = {f.field_no: f for f in parse_fields(decode_clip_body(rt_xml))}
+            self.assertEqual(len(rt_top[3].value), 35)  # type: ignore[arg-type]
+            merged_rt = merge_dag_into_drx(rt_xml, dag, preserve_user_nodes=True)
+            validate_compiled_drx(merged_rt.drx_xml, source_drx_xml=rt_xml, check_layout_spacing=False)
+
+        # 2. Synthetic 35-byte top_fields[3] and non-34-byte Graph.f3 derived from baseline_xml
+        base_top = parse_fields(decode_clip_body(self.baseline_xml))
+        f3_fields = _set_or_replace(
+            parse_fields(_get_first(base_top, 3).value),  # type: ignore[union-attr, arg-type]
+            _varint_field(12, 4387589123),
+        )
+        f3_35b = serialize_fields(f3_fields)
+        self.assertEqual(len(f3_35b), 35)
+
+        gf_fields = parse_fields(_get_first(base_top, 1).value)  # type: ignore[union-attr, arg-type]
+        gf3_var = serialize_fields(
+            [*parse_fields(_get_first(gf_fields, 3).value), _varint_field(99, 1)]  # type: ignore[union-attr, arg-type]
+        )
+        self.assertNotEqual(len(gf3_var), 34)
+        mod_gf = _set_or_replace(gf_fields, _bytes_field(3, gf3_var))
+        mod_top = _set_or_replace(base_top, _bytes_field(3, f3_35b))
+        mod_top = _set_or_replace(mod_top, _bytes_field(1, serialize_fields(mod_gf)))
+        var_source_xml = replace_clip_body(self.baseline_xml, serialize_fields(mod_top))
+
+        merged_var = merge_dag_into_drx(var_source_xml, dag, preserve_user_nodes=True)
+        validate_compiled_drx(merged_var.drx_xml, source_drx_xml=var_source_xml, check_layout_spacing=False)
+
+        # 3. Empty top_fields[3], empty Graph.f3, or mutated top_fields[3]/Graph.f3 vs source must still fail
+        compiled_top = parse_fields(decode_clip_body(merged_var.drx_xml))
+        empty_f3_top = _set_or_replace(compiled_top, _bytes_field(3, b""))
+        with self.assertRaisesRegex(DagValidationError, "Invariant #1"):
+            validate_compiled_drx(replace_clip_body(merged_var.drx_xml, serialize_fields(empty_f3_top)))
+
+        altered_f3_top = _set_or_replace(compiled_top, _bytes_field(3, f3_35b[:-1] + b"\x01"))
+        with self.assertRaisesRegex(DagValidationError, "Invariant #1"):
+            validate_compiled_drx(
+                replace_clip_body(merged_var.drx_xml, serialize_fields(altered_f3_top)),
+                source_drx_xml=var_source_xml,
+            )
+
+        compiled_gf = parse_fields(_get_first(compiled_top, 1).value)  # type: ignore[union-attr, arg-type]
+        empty_gf3 = _set_or_replace(compiled_gf, _bytes_field(3, b""))
+        bad_gf_top = _set_or_replace(compiled_top, _bytes_field(1, serialize_fields(empty_gf3)))
+        with self.assertRaisesRegex(DagValidationError, "Invariant #3"):
+            validate_compiled_drx(replace_clip_body(merged_var.drx_xml, serialize_fields(bad_gf_top)))
+
+        altered_gf3 = _set_or_replace(compiled_gf, _bytes_field(3, gf3_var + b"\x08\x01"))
+        bad_gf2_top = _set_or_replace(compiled_top, _bytes_field(1, serialize_fields(altered_gf3)))
+        with self.assertRaisesRegex(DagValidationError, "Invariant #3"):
+            validate_compiled_drx(
+                replace_clip_body(merged_var.drx_xml, serialize_fields(bad_gf2_top)),
+                source_drx_xml=var_source_xml,
             )
 
 

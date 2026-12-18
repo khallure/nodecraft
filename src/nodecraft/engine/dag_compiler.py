@@ -1858,18 +1858,19 @@ def validate_compiled_drx(
     top_fields = parse_fields(pb_bytes)
     by_top = {f.field_no: f for f in top_fields}
 
-    # --- Invariant #1: top_fields[3] (36B) preserved when present & top.f4 == Graph.f12 == rev * 2 ---
+    # --- Invariant #1: top_fields[3] preserved verbatim when present & top.f4 == Graph.f12 == rev * 2 ---
     if 1 not in by_top or 4 not in by_top:
         raise DagValidationError(
             f"Invariant #1 failed: missing required top fields (1, 4) in {[f.field_no for f in top_fields]}"
         )
     if 3 in by_top:
         f3_top = by_top[3]
-        if not isinstance(f3_top.value, bytes) or len(f3_top.value) != 36:
+        if not isinstance(f3_top.value, bytes) or len(f3_top.value) == 0:
             raise DagValidationError(
-                f"Invariant #1 failed: top_fields[3] must be 36 bytes, got {type(f3_top.value)} len="
+                f"Invariant #1 failed: top_fields[3] must be non-empty bytes, got {type(f3_top.value)} len="
                 f"{len(f3_top.value) if isinstance(f3_top.value, bytes) else -1}"
             )
+    src_graph_f3: bytes | None = None
     if source_drx_xml is not None:
         src_top = {f.field_no: f for f in parse_fields(decode_clip_body(source_drx_xml))}
         if 3 in src_top:
@@ -1877,6 +1878,10 @@ def validate_compiled_drx(
                 raise DagValidationError(
                     "Invariant #1 failed: top_fields[3] from source .drx was dropped or altered."
                 )
+        if 1 in src_top and isinstance(src_top[1].value, bytes):
+            src_gf_f3 = _get_first(parse_fields(src_top[1].value), 3)
+            if src_gf_f3 is not None and isinstance(src_gf_f3.value, bytes):
+                src_graph_f3 = src_gf_f3.value
     top_f4 = by_top[4].value
     if not isinstance(top_f4, int) or top_f4 <= 0 or top_f4 % 2 != 0:
         raise DagValidationError(f"Invariant #1 failed: invalid top_fields[4]={top_f4!r}")
@@ -1919,8 +1924,10 @@ def validate_compiled_drx(
     gf_f12 = _get_varint(graph_fields, 12, 0)
     if gf_f2 is None or gf_f2.value != 1:
         raise DagValidationError("Invariant #3 failed: Graph.f2 must equal 1.")
-    if gf_f3 is None or not isinstance(gf_f3.value, bytes) or len(gf_f3.value) != 34:
-        raise DagValidationError("Invariant #3 failed: Graph.f3 must be 34 bytes.")
+    if gf_f3 is None or not isinstance(gf_f3.value, bytes) or len(gf_f3.value) == 0:
+        raise DagValidationError("Invariant #3 failed: Graph.f3 must be non-empty bytes.")
+    if src_graph_f3 is not None and gf_f3.value != src_graph_f3:
+        raise DagValidationError("Invariant #3 failed: Graph.f3 from source .drx was altered.")
     if gf_f11 is None or gf_f11.value != 1:
         raise DagValidationError("Invariant #3 failed: Graph.f11 must equal 1.")
     if top_f4 != gf_f12:
