@@ -462,6 +462,16 @@ class MatchToolsPanel(QtWidgets.QWidget):
         self.skin_protect_slider.committed.connect(lambda _v: self._reanalyze_if_ready())
         lay.addWidget(self.skin_protect_slider)
 
+        self.portrait_check = QtWidgets.QCheckBox("Adaptive portrait lighting")
+        self.portrait_check.setChecked(True)
+        self.portrait_check.setToolTip(
+            "Separate skin, light and background for bright outdoor footage and warm, dark portraits. "
+            "Requires camera and output transforms and Skin Protection above zero. "
+            "Uses native color and brightness keys without tracking."
+        )
+        self.portrait_check.toggled.connect(lambda _c: self._reanalyze_if_ready())
+        lay.addWidget(self.portrait_check)
+
         self.adaptive_fx_check = QtWidgets.QCheckBox("Include adaptive Film FX suggestions")
         self.adaptive_fx_check.setChecked(True)
         self.adaptive_fx_check.setToolTip(
@@ -706,6 +716,7 @@ class MatchToolsPanel(QtWidgets.QWidget):
 
     def _update_apply_button_label(self) -> None:
         is_dag = self.match_mode() == "dag"
+        self.portrait_check.setEnabled(is_dag)
         self.live_refine_check.setEnabled(is_dag)
         if is_dag and self.live_refine_check.isChecked():
             self.apply_match_btn.setText("Apply && 2-Pass Refine")
@@ -741,6 +752,7 @@ class MatchToolsPanel(QtWidgets.QWidget):
                     base_color_management=self._get_color_mgmt_cb(),
                     strength=self.strength_slider.value(),
                     skin_protect=self.skin_protect_slider.value(),
+                    adaptive_portrait=self.portrait_check.isChecked(),
                     include_adaptive_fx=self.adaptive_fx_check.isChecked(),
                     source_label=self._source_label,
                     reference_label=self._ref_label,
@@ -850,6 +862,18 @@ class MatchToolsPanel(QtWidgets.QWidget):
     ) -> None:
         d = result.diagnostics
         nodes_txt = " · ".join(d.planned_nodes) if d.planned_nodes else "Neutral"
+        self.diag_nodes_lbl.setToolTip(nodes_txt)
+        if result.plan.portrait_light is not None:
+            self.diag_nodes_lbl.setText(f"{d.topology_tag}   ·   {d.node_count} nodes")
+            lines = [
+                f"Strength {d.strength:.0%}   ·   Skin mix {result.plan.skin_key_gain:.0%}",
+                "Row 2 controls skin balance and subject light.",
+                "Color and brightness keys only. No tracking.",
+            ]
+            if extra_line:
+                lines.append(extra_line)
+            self.diag_body_lbl.setText("\n".join(lines))
+            return
         if strength_pct is not None:
             self.diag_nodes_lbl.setText(f"DAG ({d.topology_tag}, {strength_pct}%): {nodes_txt}")
         else:
@@ -926,6 +950,7 @@ class MatchToolsPanel(QtWidgets.QWidget):
                         "reference_image": self._ref_img,
                         "strength": self.strength_slider.value(),
                         "skin_protect": self.skin_protect_slider.value(),
+                        "adaptive_portrait": self.portrait_check.isChecked(),
                         "include_adaptive_fx": self.adaptive_fx_check.isChecked(),
                         "source_label": self._source_label,
                         "reference_label": self._ref_label,

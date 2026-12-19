@@ -1689,6 +1689,15 @@ class NodecraftMainWindow(QtWidgets.QWidget):
 
     def _grab_source_frame_for_match(self) -> tuple[Image.Image, str]:
         pre_snap = self.bridge.inspect_clip()
+        # A newly opened panel has neutral settings even when the clip already
+        # contains a camera transform. Read that transform before choosing a graph.
+        if "CST IN" in pre_snap.label_index_map and not self.state.color_management.is_active():
+            _, existing = self.bridge.read_clip_grade_state()
+            if not existing.color_management.needs_cst_in():
+                raise ValueError("Select the camera input on the Grade tab before matching.")
+            synced = self.state.clamped()
+            synced.color_management = existing.color_management
+            self.apply_state_to_ui(synced)
         detected = self._auto_detect_camera_if_unconfigured(pre_snap)
         snap, img = self.bridge.capture_source_frame_for_matching(
             bypass_existing_nodecraft=True,
@@ -1775,6 +1784,7 @@ class NodecraftMainWindow(QtWidgets.QWidget):
                 base_color_management=self.state.color_management.clamped(),
                 strength=float(payload.get("strength", 0.75)),
                 skin_protect=float(payload.get("skin_protect", 0.65)),
+                adaptive_portrait=bool(payload.get("adaptive_portrait", True)),
                 include_adaptive_fx=bool(payload.get("include_adaptive_fx", True)),
                 source_label=str(payload.get("source_label", "")),
                 reference_label=str(payload.get("reference_label", "")),

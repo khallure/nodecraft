@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nodecraft"
-version = "1.3.0"
+version = "1.4.0b1"
 description = "Slider-driven color grading panel for DaVinci Resolve Studio that builds 100% native, editable Color Page node trees."
 readme = "README.md"
 license = "MIT"

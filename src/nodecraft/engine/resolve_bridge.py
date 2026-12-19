@@ -379,7 +379,6 @@ class ResolveBridge:
                 spacing_y=spacing_y,
                 validate=validate,
             )
-            self.last_compiled_dag = compiled
             merged_path = (tmp_dir / "nodecraft_dag.drx").resolve()
             merged_path.write_text(compiled.drx_xml, encoding="utf-8")
 
@@ -387,9 +386,45 @@ class ResolveBridge:
             if graph is None or not graph.ApplyGradeFromDRX(str(merged_path), 0):
                 raise ResolveOperationError("ApplyGradeFromDRX returned False while applying DAG.")
 
+            if compiled.live_trims:
+                try:
+                    self._apply_live_trims(item, compiled)
+                except Exception as exc:
+                    self.last_compiled_dag = None
+                    original = tmp_dir / "before_match.drx"
+                    original.write_text(src_xml, encoding="utf-8")
+                    try:
+                        restored = item.GetNodeGraph().ApplyGradeFromDRX(str(original), 0)
+                    except Exception as restore_error:
+                        raise ResolveOperationError(
+                            f"Portrait adjustment failed. Restore error: {restore_error}"
+                        ) from exc
+                    if not restored:
+                        raise ResolveOperationError(
+                            "Portrait adjustment failed. Resolve could not restore the previous grade."
+                        ) from exc
+                    raise ResolveOperationError(f"Previous grade restored. {exc}") from exc
+            self.last_compiled_dag = compiled
+
         if self.apply_settle_s > 0:
             time.sleep(self.apply_settle_s)
         return self.inspect_clip()
+
+    def _apply_live_trims(self, item: Any, compiled: CompiledDag) -> None:
+        """Resolve may reorder branches on import. Bind by label on the original item."""
+        if self.apply_settle_s > 0:
+            time.sleep(self.apply_settle_s)
+        graph = item.GetNodeGraph()
+        count = int(graph.GetNumNodes() or 0)
+        if count != compiled.total_nodes:
+            raise ResolveOperationError("The imported graph has an unexpected node count.")
+        labels = [str(graph.GetNodeLabel(i) or "") for i in range(1, count + 1)]
+        if any(labels.count(label) != 1 for label in compiled.live_trims):
+            raise ResolveOperationError("A portrait control is missing or duplicated.")
+        for label, trim in compiled.live_trims.items():
+            index = labels.index(label) + 1
+            if graph.GetNodeLabel(index) != label or not item.SetCDL(trim.parameters(index)):
+                raise ResolveOperationError(f"Could not adjust {label}.")
 
     def set_base_cdl_live(
         self,

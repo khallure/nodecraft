@@ -1,4 +1,4 @@
-"""v1.3 Pro Adaptive DAG Reference Matcher & Live 2-Pass Closed-Loop Calibrator.
+"""Pro Adaptive DAG Reference Matcher & Live 2-Pass Closed-Loop Calibrator.
 
 Synthesizes minimal, reference-adaptive native DaVinci Resolve Color Page node
 graphs (`DagSpec`) from multi-scale OkLab/OkLCh `ReferenceDNA`, compiled through
@@ -110,6 +110,7 @@ from nodecraft.engine.palette import (
     srgb_to_linear,
 )
 from nodecraft.engine.planner import DWG_COLORSPACE, DWG_GAMMA
+from nodecraft.engine.portrait_match import PortraitLight, compile_portrait, detect_portrait_light
 from nodecraft.engine.presets import get_camera_profile, get_output_profile
 from nodecraft.engine.reference_dna import (
     DnaDistanceBreakdown,
@@ -304,6 +305,7 @@ class DagGradePlan:
     summary_pivot: float = DEFAULT_PIVOT
     summary_highlights: float = 0.0
     summary_shadows: float = 0.0
+    portrait_light: PortraitLight | None = None
 
 
 @dataclass(frozen=True)
@@ -356,7 +358,7 @@ class DagMatchDiagnostics:
 
 @dataclass(frozen=True)
 class DagMatchResult:
-    """Complete output of a v1.3 Adaptive DAG Reference Match.
+    """Complete output of an Adaptive DAG Reference Match.
 
     Exposes both the compiled declarative `dag: DagSpec` and an equivalent
     `grade_state: GradeState` summary for Grade-tab slider synchronization and
@@ -929,6 +931,21 @@ def scale_dag_plan(
             include_adaptive_fx=full_plan.include_adaptive_fx,
         )
 
+    portrait = full_plan.portrait_light
+    if portrait is not None and cm.needs_cst_in() and cm.output_cst_enabled:
+        amount = t / 0.75
+        protection = full_plan.skin_protect
+        gain = min(0.94, 0.73 * protection / 0.65) * min(1.0, amount)
+        return DagGradePlan(
+            color_management=cm, topology_mode=full_plan.topology_mode,
+            strength=t, skin_protect=protection, include_adaptive_fx=full_plan.include_adaptive_fx,
+            portrait_light=portrait, use_skin_key_branch=True, skin_key_gain=gain,
+            saturation=1 + 0.04 * amount, temp=portrait.temperature * amount,
+            tint=portrait.tint * amount, summary_contrast=1 + 0.086 * amount,
+            summary_highlights=-5 * amount, summary_shadows=1.5 * amount,
+            skin_guard_sat=1 + (0.022 if portrait.golden else 0.009) * amount,
+        )
+
     def _scale_zero(vec: tuple[float, float, float]) -> tuple[float, float, float]:
         return (round(vec[0] * t, 5), round(vec[1] * t, 5), round(vec[2] * t, 5))
 
@@ -1011,6 +1028,7 @@ def scale_dag_plan(
     return replace(
         full_plan,
         color_management=cm,
+        portrait_light=None,
         strength=round(t, 4),
         exposure_ev=round(_lerp(0.0, full_plan.exposure_ev, t), 4),
         saturation=round(_lerp(1.0, full_plan.saturation, t), 4),
@@ -1096,6 +1114,9 @@ def plan_to_grade_state_summary(plan: DagGradePlan) -> GradeState:
 
 def compile_plan_to_dag(plan: DagGradePlan) -> tuple[DagSpec, tuple[str, ...]]:
     """Compile a `DagGradePlan` into a strictly verified native Resolve `DagSpec`."""
+    if plan.portrait_light is not None:
+        return compile_portrait(plan.portrait_light, plan_to_grade_state_summary(plan),
+                                plan.strength, plan.skin_key_gain)
     nodes: list[DagNode] = []
     edges: list[DagEdge] = []
     active_modules: list[str] = []
@@ -1488,7 +1509,10 @@ def _build_dag_diagnostics(
 ) -> DagMatchDiagnostics:
     planned_nodes = tuple(_display_label_for_dag_node(n) for n in dag.nodes)
 
-    if plan.is_monochrome:
+    if plan.portrait_light is not None:
+        tone = "Golden" if plan.portrait_light.golden else "Daylight"
+        topo_tag = f"Compact Portrait · {tone}"
+    elif plan.is_monochrome:
         topo_tag = "Monochrome Film"
     elif plan.use_split_tone_parallel and plan.use_contrast_layer and plan.use_skin_key_branch:
         topo_tag = "Full Pro Multi-Branch"
@@ -1527,7 +1551,11 @@ def _build_dag_diagnostics(
         )
     if active_modules:
         lines.append(f"Active DAG modules: {', '.join(active_modules)}.")
-    if plan.use_skin_key_branch:
+    if plan.portrait_light is not None:
+        lines.append(
+            f"Skin mix {plan.skin_key_gain:.0%} · Color and brightness selections · No tracking"
+        )
+    elif plan.use_skin_key_branch:
         lines.append(
             f"Skin Protection: Blue Key matte ({src_dna.skin_coverage_pct:.1f}% skin) "
             f"at Key Gain {plan.skin_key_gain:.2f}."
@@ -1569,6 +1597,7 @@ def synthesize_dag_match(
     strength: float = 0.75,
     skin_protect: float = 0.65,
     include_adaptive_fx: bool = True,
+    adaptive_portrait: bool = True,
     topology_mode: str = "auto",
     source_label: str = "",
     reference_label: str = "",
@@ -1590,6 +1619,12 @@ def synthesize_dag_match(
         include_adaptive_fx=include_adaptive_fx,
         topology_mode=topology_mode,
     )
+    if (adaptive_portrait and full_plan.topology_mode == "auto" and not full_plan.is_monochrome
+            and full_plan.skin_protect > 0 and cm.needs_cst_in() and cm.output_cst_enabled
+            and not get_camera_profile(cm.input_profile).skips_cst_in):
+        profile = detect_portrait_light(source_image, reference_image)
+        if profile is not None:
+            full_plan = scale_dag_plan(replace(full_plan, portrait_light=profile), 1.0)
     scaled_plan = scale_dag_plan(full_plan, strength, base_color_management=cm)
     dag, active_modules = compile_plan_to_dag(scaled_plan)
     grade_state = plan_to_grade_state_summary(scaled_plan)
@@ -1645,7 +1680,15 @@ def rescale_dag_match(
         if base_color_management is not None
         else match_result.plan.color_management.clamped()
     )
-    scaled_plan = scale_dag_plan(match_result.full_plan, strength, base_color_management=cm)
+    full_plan = match_result.full_plan
+    if full_plan.portrait_light is not None and (not cm.output_cst_enabled
+                                                 or get_camera_profile(cm.input_profile).skips_cst_in):
+        full_plan = _build_full_dag_plan(
+            match_result.source_dna, match_result.reference_dna, cm=cm,
+            skin_protect=full_plan.skin_protect, include_adaptive_fx=full_plan.include_adaptive_fx,
+            topology_mode=full_plan.topology_mode,
+        )
+    scaled_plan = scale_dag_plan(full_plan, strength, base_color_management=cm)
     dag, active_modules = compile_plan_to_dag(scaled_plan)
     grade_state = plan_to_grade_state_summary(scaled_plan)
     flat_warn = any("flat LOG" in ln for ln in match_result.diagnostics.summary_lines)
@@ -1717,7 +1760,11 @@ def compute_damped_residual_match(
     new_curve_y = _enforce_strict_curve_anchors(new_y_vals)
     y_dev = max(abs(y - x) for x, y in new_curve_y)
 
-    if plan.is_monochrome:
+    if plan.portrait_light is not None:
+        # Keep the subject path fixed when the reference has a different sky-to-face ratio.
+        trim = _clamp(-res_ev * eff * 0.06, -0.08, 0.08)
+        updated_plan = replace(plan, portrait_light=replace(plan.portrait_light, background_trim=trim))
+    elif plan.is_monochrome:
         updated_plan = replace(
             plan,
             exposure_ev=new_ev,
@@ -1843,6 +1890,7 @@ def refine_dag_match_live(
     strength: float = 0.75,
     skin_protect: float = 0.65,
     include_adaptive_fx: bool = True,
+    adaptive_portrait: bool = True,
     topology_mode: str = "auto",
     damping: float = 0.55,
     preserve_user_nodes: bool = True,
@@ -1881,6 +1929,7 @@ def refine_dag_match_live(
         strength=strength,
         skin_protect=skin_protect,
         include_adaptive_fx=include_adaptive_fx,
+        adaptive_portrait=adaptive_portrait,
         topology_mode=topology_mode,
         source_label=source_label,
         reference_label=reference_label,

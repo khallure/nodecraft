@@ -256,6 +256,28 @@ class DagValidationError(ValueError):
 
 
 @dataclass(frozen=True)
+class NativeTrim:
+    """An ASC CDL adjustment applied through Resolve after importing the graph."""
+
+    slope: tuple[float, float, float]
+    offset: tuple[float, float, float]
+    power: float
+    saturation: float
+
+    def parameters(self, index: int) -> dict[str, str]:
+        def vector(values: tuple[float, ...]) -> str:
+            return " ".join(str(round(v, 6)) for v in values)
+
+        return {
+            "NodeIndex": str(index),
+            "Slope": vector(self.slope),
+            "Offset": vector(self.offset),
+            "Power": vector((self.power,) * 3),
+            "Saturation": str(round(self.saturation, 6)),
+        }
+
+
+@dataclass(frozen=True)
 class DagNode:
     """Declarative native DaVinci Resolve node for general DAG compilation."""
 
@@ -279,6 +301,8 @@ class DagNode:
     x: int | None = None
     y: int | None = None
     lane_hint: int | None = None
+    grid_cell: tuple[int, int] | None = None
+    live_trim: NativeTrim | None = None
 
     @classmethod
     def from_node_spec(
@@ -331,7 +355,7 @@ class DagSpec:
 
 @dataclass(frozen=True)
 class CompiledDag:
-    """Compiled `.drx` document plus deterministic layout and entity mapping."""
+    """Graph import plus optional label-addressed trims for ResolveBridge.apply_dag."""
 
     drx_xml: str
     positions: dict[str, tuple[int, int]]
@@ -342,6 +366,7 @@ class CompiledDag:
     total_nodes: int
     edges_count: int
     rev: int
+    live_trims: dict[str, NativeTrim] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -923,7 +948,7 @@ def compute_dag_layout(
     """Compute a deterministic, non-overlapping 2D canvas layout for a DAG.
 
     Guarantees:
-    - Left-to-right topological column ordering (`col[src] < col[dst]`).
+    - Left-to-right topological ordering unless a complete compact grid is supplied.
     - Minimum horizontal spacing `dx >= max(260, spacing_x)` between columns.
     - Minimum vertical spacing `dy >= max(220, spacing_y)` within any column.
     - Strictly positive integer coordinates (`x >= 80, y >= 80`) safe for unsigned varints.
@@ -935,6 +960,19 @@ def compute_dag_layout(
     dx = max(MIN_SPACING_X, int(spacing_x))
     dy = max(MIN_SPACING_Y, int(spacing_y))
     start_x = max(MIN_CANVAS_X, int(origin_x))
+
+    # Cells are relative to the free space after the last manual node.
+    if any(node.grid_cell is not None for node in dag.nodes):
+        start_y = max(MIN_CANVAS_Y, int(target_center_y))
+        grid: dict[str, tuple[int, int]] = {}
+        for node in dag.nodes:
+            cell = node.grid_cell
+            if cell is None or any(not isinstance(v, int) or v < 0 for v in cell):
+                raise DagValidationError("A compact grid requires nonnegative cells for every node.")
+            col, row = cell
+            grid[node.key] = (start_x + col * dx, start_y + row * dy)
+        _assert_positions_non_overlapping(grid, min_dx=dx, min_dy=dy)
+        return grid
 
     preds: dict[str, list[DagEdge]] = {k: [] for k in node_map}
     succs: dict[str, list[DagEdge]] = {k: [] for k in node_map}
@@ -1587,6 +1625,16 @@ def merge_dag_into_drx(
                             f"DAG node {key!r} at x={px} is too close to manual user node max_x={max_ux}."
                         )
 
+    trims = {}
+    for node in dag.nodes:
+        if node.live_trim is None:
+            continue
+        label = resolved_labels[node.key]
+        if (not node.managed or node.node_type != NODE_TYPE_CORRECTOR
+                or not is_managed_label(label) or list(resolved_labels.values()).count(label) != 1):
+            raise DagValidationError("Live trims require uniquely labelled managed correctors.")
+        trims[label] = node.live_trim
+
     return CompiledDag(
         drx_xml=new_xml,
         positions=positions,
@@ -1597,6 +1645,7 @@ def merge_dag_into_drx(
         total_nodes=len(final_node_fields),
         edges_count=len(final_edge_fields),
         rev=rev,
+        live_trims=trims,
     )
 
 

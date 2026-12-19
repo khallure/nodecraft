@@ -4,6 +4,13 @@ All notable changes to **Nodecraft** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0b1] - 2026-12-19
+
+### Added
+- Adaptive portrait lighting in Pro Adaptive DAG. Bright outdoor sources and warm low-key references can use separate skin, subject light and background paths, with optional foliage and sky keys.
+- Compact five-column node positions relative to existing manual nodes. The golden variant applies three native CDL adjustments by managed label after import. If an adjustment fails, Nodecraft attempts to restore the exported grade.
+- Portrait refinement adjusts scene density on the background path. The original subject controls survive the second pass. Skin selection uses color and brightness without tracking.
+
 ## [1.3.0] - 2026-12-18
 
 ### Added

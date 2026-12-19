@@ -2,9 +2,16 @@
 
 > Single source of truth across conversations. Keep concise and under 15 KB.
 
+## Active work · v1.4.0b1 portrait lighting beta
+
+- **Ready for user testing.** Match & Tools → Pro Adaptive DAG → Adaptive portrait lighting (default on). Open Gallery on the Color page. Start with Match Strength 75% and Skin Protection 65%. No AI tracking. Older matching paths remain available.
+- **Scope.** Bright outdoor sources with camera and display transforms matched to warm, low-key portraits. Source skin, foliage, sky and reference lighting select the graph. Five-column layout after manual nodes. The golden variant applies three live CDL trims by managed label after import. Pass two adjusts background density. See `portrait_match.py` and `tests/test_portrait_match.py`.
+- **Verification.** Windows, Resolve Studio 20.3.2.9, 66 tests. Two live reference grades on the isolated Match QA - Compact timeline. Gallery export failed, so the integration harness supplied a verified initial graph on that duplicate only. The panel still needs Gallery open. Five frames of the golden grade differed from the earlier study by 0.96–1.18 mean absolute RGB levels out of 255. Check the jawline and arms in motion. No macOS or cross-camera visual validation yet.
+- **Continuity.** Preserve R3, R4 and the one-node source. The earlier R4 01 - Compact timeline is a comparison baseline. Local study materials remain ignored. Future work includes scene correction, grouped camera confirmation, intensity modes and batch recovery. Never infer Log from flatness or model alone.
+
 ## 1. Project Identity
 - **Name:** Nodecraft (`nodecraft`)
-- **Version / Status:** `v1.3.0` (**Tahap 0–7 COMPLETE & RELEASED** — General DAG `.drx` Compiler, Multi-Scale Reference DNA, Pro Adaptive DAG Matcher, Live 2-Pass Closed-Loop Calibration & LOG-Safe Camera Auto-Detection verified live on DaVinci Resolve Studio `20.3.2.9`; remote `origin`: `https://github.com/khallure/nodecraft`)
+- **Version / Status:** `v1.4.0b1` testing, `v1.3.0` stable (**Tahap 0–7 COMPLETE & RELEASED** — General DAG `.drx` Compiler, Multi-Scale Reference DNA, Pro Adaptive DAG Matcher, Live 2-Pass Closed-Loop Calibration & LOG-Safe Camera Auto-Detection verified live on DaVinci Resolve Studio `20.3.2.9`; remote `origin`: `https://github.com/khallure/nodecraft`)
 - **Target Host:** DaVinci Resolve Studio `20.3.2+` (Windows & macOS; Free edition and Mac App Store sandboxed builds unsupported due to Resolve Scripting API restrictions)
 - **Goal:** Personal daily color-grading accelerator + clean open-source GitHub release for fellow colorists.
 
@@ -36,12 +43,12 @@
   - Linux: `~/.local/share/DaVinciResolve/Fusion/Scripts/Utility/Nodecraft.py`
 
 ## 4. Local Environment & Production Layout
-- **Python Runtime (LOCKED):** Official system **CPython `3.14.8`** `.venv` + `PySide6 6.12.1` + `numpy 2.5.5` + `Pillow 13.0.0` + stdlib `compression.zstd` + editable `nodecraft 1.3.0`. Never use standalone `uv` `cpython-3.12` (segfaults `0xC0000005` on `fusionscript.dll`).
+- **Python Runtime (LOCKED):** Official system **CPython `3.14.8`** `.venv` + `PySide6 6.12.1` + `numpy 2.5.5` + `Pillow 13.0.0` + stdlib `compression.zstd` + editable `nodecraft 1.4.0b1`. Never use standalone `uv` `cpython-3.12` (segfaults `0xC0000005` on `fusionscript.dll`).
 - **Production Package (`src/nodecraft/`):**
-  - `engine/{drx_engine.py,dag_compiler.py,reference_dna.py,dag_matcher.py,state.py,presets.py,looks.py,color_picker.py,camera_detect.py,planner.py,palette.py,matcher.py,resolve_bridge.py}`
+  - `engine/{drx_engine.py,dag_compiler.py,reference_dna.py,dag_matcher.py,portrait_match.py,state.py,presets.py,looks.py,color_picker.py,camera_detect.py,planner.py,palette.py,matcher.py,resolve_bridge.py}`
   - `ui/{theme.py,widgets.py,color_shifter_widget.py,match_panel.py,main_window.py}`
-  - `app.py`, `__main__.py`, `__init__.py` (`__version__ = "1.3.0"`)
-- **Tests (`tests/`):** `test_drx_engine.py`, `test_dag_compiler.py`, `test_dag_matcher.py`, `test_state_planner.py`, `test_presets_bridge.py`, `test_matcher_palette.py`, `test_packaging_installer.py`, `test_v12_film_looks_shifter.py`, `test_log_detection_bridge.py` (`58` unit tests passing, `0` skips).
+  - `app.py`, `__main__.py`, `__init__.py` (`__version__ = "1.4.0b1"`)
+- **Tests (`tests/`):** `test_drx_engine.py`, `test_dag_compiler.py`, `test_dag_matcher.py`, `test_portrait_match.py`, `test_state_planner.py`, `test_presets_bridge.py`, `test_matcher_palette.py`, `test_packaging_installer.py`, `test_v12_film_looks_shifter.py`, `test_log_detection_bridge.py` (`66` unit tests passing, `0` skips).
 
 ## 5. Roadmap & Verification Summary
 - **Tahap 0–5 (`v1.0.0` -> `v1.2.0`)** (`✅ DONE & PUSHED` to `https://github.com/khallure/nodecraft`, tags `v1.1.0`, `v1.2.0`)
